@@ -4,6 +4,7 @@ import {
   loadingState, errorState, debounce, unitLabel, saleTypeLabel, paymentTypeLabel, methodLabel,
   icon, logoMark
 } from './core.js';
+import { getCommittedTheme, getTheme, resolveTheme, themeDefinition, THEME_ID, previewTheme, commitTheme, restoreThemePreview } from './theme.js';
 
 const go = hash => { location.hash = hash; };
 const refresh = () => window.dispatchEvent(new CustomEvent('chaw:refresh'));
@@ -336,9 +337,22 @@ export async function renderSuppliers(page) {
 // ---------- Settings, security and backup ----------
 export async function renderSettings(page) {
   page.innerHTML = loadingState(); const [settings, suppliers] = await Promise.all([api('/api/settings'), api('/api/suppliers')]);
+  const selectedTheme = resolveTheme(settings.theme);
   page.innerHTML = `${pageHeader('تنظیمات CHAW COFFEE', 'اطلاعات فروشگاه، فاکتور، پیامک، ظاهر و پشتیبان‌گیری', `<button class="button secondary" id="change-password">${icon('settings', 16)} تغییر رمز عبور</button>`)}<div class="settings-grid"><div>
   <form class="card settings-section" id="store-settings"><h3>اطلاعات فروشگاه</h3><p>این اطلاعات در سربرگ فاکتور PDF و لینک مشتری استفاده می‌شود.</p><div class="form-grid"><div class="field"><label>نام فروشگاه</label><input name="store_name" value="${escapeHtml(settings.store_name)}"></div><div class="field"><label>عنوان فارسی</label><input name="store_title" value="${escapeHtml(settings.store_title)}"></div><div class="field"><label>شماره تماس</label><input name="store_phone" value="${escapeHtml(settings.store_phone)}" dir="ltr"></div><div class="field"><label>آدرس</label><input name="store_address" value="${escapeHtml(settings.store_address)}"></div><div class="field full"><label>شعار / سربرگ</label><input name="store_header" value="${escapeHtml(settings.store_header)}" dir="ltr"></div><div class="field"><label>پیشوند شماره فاکتور</label><input name="invoice_prefix" value="${escapeHtml(settings.invoice_prefix)}" dir="ltr"></div><div class="field"><label>واحد پول</label><select name="currency"><option value="TOMAN" selected>تومان</option></select></div></div><button class="button primary" type="submit">${icon('check', 16)} ذخیره اطلاعات فروشگاه</button></form>
-  <form class="card settings-section" id="invoice-settings"><h3>فاکتور و انبار</h3><p>قوانین پیش‌فرض عملیات روزانه فروشگاه</p><div class="setting-row"><div><label>اجازه فروش با موجودی منفی</label><small>در صورت خاموش بودن، فروش با موجودی ناکافی خطا می‌دهد.</small></div><label class="switch"><input type="checkbox" name="allow_negative_stock" ${settings.allow_negative_stock ? 'checked' : ''}><span></span></label></div><div class="setting-row"><div><label>هشدار کمبود موجودی</label><small>نمایش محصولات در داشبورد و انبار</small></div><label class="switch"><input type="checkbox" name="low_stock_alerts" ${settings.low_stock_alerts ? 'checked' : ''}><span></span></label></div><div class="field" style="margin-top:17px"><label>ظاهر نرم‌افزار</label><select name="theme"><option value="espresso" selected>اسپرسو و کرم</option></select></div><button class="button primary" type="submit">${icon('check', 16)} ذخیره تنظیمات فاکتور</button></form>
+  <form class="card settings-section" id="invoice-settings"><h3>فاکتور و انبار</h3><p>قوانین پیش‌فرض عملیات روزانه فروشگاه</p><div class="setting-row"><div><label>اجازه فروش با موجودی منفی</label><small>در صورت خاموش بودن، فروش با موجودی ناکافی خطا می‌دهد.</small></div><label class="switch"><input type="checkbox" name="allow_negative_stock" ${settings.allow_negative_stock ? 'checked' : ''}><span></span></label></div><div class="setting-row"><div><label>هشدار کمبود موجودی</label><small>نمایش محصولات در داشبورد و انبار</small></div><label class="switch"><input type="checkbox" name="low_stock_alerts" ${settings.low_stock_alerts ? 'checked' : ''}><span></span></label></div><button class="button primary" type="submit">${icon('check', 16)} ذخیره تنظیمات فاکتور</button></form>
+  <section class="card settings-section appearance-section chaw-theme-picker" id="appearance-settings">
+    <div class="card-header"><div><h3>ظاهر و تم</h3><p>تم را انتخاب کنید، پیش‌نمایش را ببینید و سپس فعال‌سازی را ذخیره کنید.</p></div><span class="tag">Theme Engine</span></div>
+    <div class="theme-options" role="radiogroup" aria-label="انتخاب تم نرم‌افزار">
+      <label class="theme-option"><input type="radio" name="theme_choice" value="espresso" ${selectedTheme === 'espresso' ? 'checked' : ''}><span class="theme-option-content"><span class="theme-swatch theme-swatch-espresso" aria-hidden="true"></span><span><strong>اسپرسو و کرم</strong><small>تم کلاسیک قبلی</small></span></span></label>
+      <label class="theme-option"><input type="radio" name="theme_choice" value="${THEME_ID}" ${selectedTheme === THEME_ID ? 'checked' : ''}><span class="theme-option-content"><span class="theme-swatch theme-swatch-crystal" aria-hidden="true"></span><span><strong>Apple Crystal Glass</strong><small>${themeDefinition(THEME_ID).persianName} · Premium / Glass</small></span></span></label>
+    </div>
+    <div class="theme-preview" id="theme-preview" data-theme="${selectedTheme}">
+      <div class="theme-preview-heading"><span>پیش‌نمایش زنده</span><strong id="theme-preview-name">${themeDefinition(selectedTheme).name} · ${themeDefinition(selectedTheme).persianName}</strong></div>
+      <div class="theme-preview-shell" aria-hidden="true"><div class="theme-preview-top"></div><div class="theme-preview-content"><div class="theme-preview-side"></div><div class="theme-preview-cards"><i></i><i></i><i></i></div></div></div>
+    </div>
+    <button type="button" class="button primary" id="apply-theme">فعال‌سازی و ذخیره تم</button>
+  </section>
   <section class="card settings-section"><h3>تأمین‌کنندگان</h3><p>مدیریت طرف حساب خرید مواد اولیه</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${suppliers.map(supplier => `<span class="tag">${escapeHtml(supplier.name)}</span>`).join('') || '<span class="muted small">هنوز تأمین‌کننده‌ای ثبت نشده است.</span>'}</div><a class="button secondary small" href="#/suppliers">${icon('customers', 15)} مدیریت تأمین‌کنندگان</a></section></div>
   <div><form class="card settings-section" id="sms-settings"><h3>پنل پیامکی</h3><p>ارسال واقعی فقط با آدرس API معتبر پنل پیامکی انجام می‌شود.</p><div class="field"><label>ارائه‌دهنده</label><select name="sms_provider"><option value="none">غیرفعال / تنظیم نشده</option><option value="webhook" ${settings.sms_provider === 'webhook' ? 'selected' : ''}>API وب‌هوک</option></select></div><div class="field"><label>آدرس API پیامک</label><input name="sms_webhook_url" value="${escapeHtml(settings.sms_webhook_url || '')}" dir="ltr" placeholder="https://sms-provider.example/api/send"></div><div class="field"><label>کلید API</label><input name="sms_api_key" value="" dir="ltr" placeholder="${settings.sms_api_key_set ? 'کلید ذخیره شده است (برای تغییر وارد کنید)' : 'کلید API'}"></div><div class="field"><label>الگوی پیامک</label><textarea name="sms_template" style="min-height:150px">${escapeHtml(settings.sms_template)}</textarea><div class="field-hint">متغیرها: {invoice_number} {total} {paid} {balance} {pdf_url}</div></div><button class="button primary" type="submit">${icon('sms', 16)} ذخیره تنظیمات پیامک</button></form>
   <section class="card settings-section"><h3>پشتیبان‌گیری و بازیابی</h3><p>فایل JSON شامل داده‌های واقعی فروشگاه است؛ قبل از بازیابی از وضعیت فعلی پشتیبان بگیرید.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button secondary" id="download-backup">${icon('download', 16)} دریافت پشتیبان</button><label class="button gold" style="cursor:pointer">${icon('upload', 16)} بازیابی فایل<input type="file" id="restore-file" accept="application/json" hidden></label></div><div class="field-hint" style="margin-top:12px">بازیابی، داده‌های فعلی را جایگزین می‌کند و جلسه ورود را باطل می‌کند.</div></section>
@@ -348,7 +362,51 @@ export async function renderSettings(page) {
   $('#change-password', page).onclick = () => openModal({ title: 'تغییر رمز عبور', submitLabel: 'تغییر رمز', body: `<div class="field"><label>رمز فعلی</label><input type="password" name="current_password" required></div><div class="field"><label>رمز جدید (حداقل ۸ کاراکتر)</label><input type="password" name="new_password" minlength="8" required></div>`, onSubmit: async (form, data) => { await api('/api/auth/password', { method: 'POST', body: data }); toast('رمز عبور تغییر کرد.'); } });
   $('#download-backup', page).onclick = () => downloadFile('/api/backup', 'chaw-backup.json').then(() => toast('فایل پشتیبان دانلود شد.'));
   $('#restore-file', page).onchange = async event => { const file = event.target.files[0]; if (!file) return; if (!await confirmAction('بازیابی این فایل داده‌های فعلی را جایگزین می‌کند. ادامه می‌دهید؟', 'بازیابی پشتیبان')) return; try { const data = JSON.parse(await file.text()); await api('/api/restore', { method: 'POST', body: data }); localStorage.removeItem('chaw_token'); location.reload(); } catch (error) { toast(error.message, 'error'); } };
+  setupThemePicker(page);
 }
+
+function setupThemePicker(root) {
+  const picker = $('#appearance-settings', root);
+  if (!picker) return;
+  const choices = $$('input[name="theme_choice"]', picker);
+  const preview = $('#theme-preview', picker);
+  const previewName = $('#theme-preview-name', picker);
+  const selectedChoice = () => choices.find(choice => choice.checked)?.value || getTheme();
+  const updatePreview = () => {
+    const selected = selectedChoice();
+    const definition = themeDefinition(selected);
+    preview.dataset.theme = selected;
+    preview.classList.toggle('apple-crystal-glass', selected === THEME_ID);
+    preview.classList.toggle('espresso-preview', selected !== THEME_ID);
+    previewName.textContent = `${definition.name} · ${definition.persianName}`;
+  };
+  const selectCommittedTheme = theme => {
+    choices.forEach(choice => { choice.checked = choice.value === theme; });
+    updatePreview();
+  };
+  choices.forEach(choice => choice.addEventListener('change', updatePreview));
+  updatePreview();
+  $('#apply-theme', picker).onclick = async () => {
+    const selected = selectedChoice();
+    const previous = getCommittedTheme();
+    const button = $('#apply-theme', picker);
+    button.disabled = true;
+    // Preview the whole shell without touching either preference store.
+    previewTheme(selected);
+    try {
+      await api('/api/settings', { method: 'PUT', body: { theme: selected } });
+      commitTheme(selected);
+      if (state.meta) state.meta = { ...state.meta, settings: { ...state.meta.settings, theme: selected } };
+      toast(`تم «${themeDefinition(selected).persianName}» فعال و ذخیره شد.`);
+      refresh();
+    } catch (error) {
+      restoreThemePreview();
+      selectCommittedTheme(previous);
+      toast(error.message, 'error');
+    } finally { button.disabled = false; }
+  };
+}
+
 export async function renderAudit(page) {
   page.innerHTML = loadingState(); const logs = await api('/api/audit'); page.innerHTML = `${pageHeader('سابقه تغییرات', 'رویدادهای حساس مالی، انبار و تنظیمات', '')}<section class="card">${logs.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>رویداد</th><th>موجودیت</th><th>شناسه</th><th>جزئیات</th></tr></thead><tbody>${logs.map(log => `<tr><td>${formatDate(log.created_at)}</td><td><span class="tag">${escapeHtml(log.action)}</span></td><td>${escapeHtml(log.entity_type)}</td><td class="num">${escapeHtml(log.entity_id)}</td><td><code style="font-size:10px;white-space:normal">${escapeHtml(log.details || '')}</code></td></tr>`).join('')}</tbody></table></div>` : emptyState('رویدادی ثبت نشده', 'عملیات حساس پس از انجام در این بخش ثبت می‌شوند.')}</section>`;
 }

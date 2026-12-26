@@ -1,0 +1,64 @@
+/* Inset glass forms with accessible focus and disabled states. */
+.apple-crystal-glass input,
+.apple-crystal-glass select,
+.apple-crystal-glass textarea,
+.apple-crystal-glass .search-box input,
+.apple-crystal-glass .invoice-item-row input,
+.apple-crystal-glass .invoice-item-row select,
+.apple-crystal-glass .setting-row input,
+.apple-crystal-glass .setting-row select {
+  color: var(--acg-midnight);
+  background: rgba(248, 251, 255, .62);
+  border: 1px solid rgba(255, 255, 255, .92);
+  border-radius: var(--acg-radius-sm);
+  box-shadow: var(--acg-shadow-inset);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.apple-crystal-glass input::placeholder,
+.apple-crystal-glass textarea::placeholder { color: #8996AA; }
+.apple-crystal-glass input:focus,
+.apple-crystal-glass select:focus,
+.apple-crystal-glass textarea:focus {
+  border-color: rgba(38, 121, 219, .62);
+  outline: 3px solid rgba(38, 121, 219, .18);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(154, 131, 237, .12), var(--acg-shadow-inset);
+}
+.apple-crystal-glass input:disabled,
+.apple-crystal-glass select:disabled,
+.apple-crystal-glass textarea:disabled { opacity: .55; cursor: not-allowed; background: rgba(201, 221, 247, .28); }
+.apple-crystal-glass label { color: var(--acg-deep); }
+.apple-crystal-glass .field-hint { color: var(--acg-slate); }
+.apple-crystal-glass .checkbox-row { color: var(--acg-coffee); }
+.apple-crystal-glass .checkbox-row input { accent-color: var(--acg-blue); }
+.apple-crystal-glass .radio-card span {
+  color: var(--acg-slate);
+  background: rgba(248, 251, 255, .48);
+  border-color: rgba(255, 255, 255, .86);
+  box-shadow: var(--acg-shadow-inset);
+}
+.apple-crystal-glass .radio-card input:checked + span {
+  color: var(--acg-deep);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .88), rgba(201, 221, 247, .64));
+  border-color: rgba(38, 121, 219, .52);
+  box-shadow: 0 5px 14px rgba(38, 121, 219, .12), inset 0 1px 1px #fff;
+}
+.apple-crystal-glass .radio-card input:focus-visible + span { outline-color: var(--acg-blue); }
+.apple-crystal-glass .switch span { background: rgba(113, 128, 154, .30); border: 1px solid rgba(255, 255, 255, .64); box-shadow: var(--acg-shadow-inset); }
+.apple-crystal-glass .switch span:before { background: #fff; box-shadow: 0 2px 5px rgba(38, 63, 115, .20); }
+.apple-crystal-glass .switch input:checked + span { background: linear-gradient(90deg, var(--acg-blue), var(--acg-aqua)); }
+.apple-crystal-glass .switch input:focus-visible + span { outline-color: var(--acg-blue); }
+.apple-crystal-glass .product-picker,
+.apple-crystal-glass .product-picker-card,
+.apple-crystal-glass .category-chip,
+.apple-crystal-glass .search-result {
+  background: rgba(248, 251, 255, .54);
+  border-color: rgba(255, 255, 255, .84);
+}
+.apple-crystal-glass .product-picker-card:hover,
+.apple-crystal-glass .search-result:hover { background: rgba(255, 255, 255, .78); border-color: rgba(38, 121, 219, .28); }
+.apple-crystal-glass .category-chip { color: var(--acg-coffee); }
+.apple-crystal-glass .category-chip.active { color: #fff; background: linear-gradient(135deg, var(--acg-blue), var(--acg-deep)); border-color: var(--acg-blue); }
+.apple-crystal-glass .invoice-item-meta .line-total { color: var(--acg-coffee); }
+.apple-crystal-glass .invoice-cart-meta strong { color: var(--acg-deep); }

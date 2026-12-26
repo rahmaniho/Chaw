@@ -1,0 +1,47 @@
+/* Ambient crystal environment; no external images or CDN assets. */
+.apple-crystal-glass body {
+  background:
+    radial-gradient(circle at 10% 4%, rgba(154, 131, 237, .24), transparent 31%),
+    radial-gradient(circle at 91% 13%, rgba(88, 201, 216, .24), transparent 30%),
+    radial-gradient(circle at 52% 100%, rgba(201, 149, 99, .13), transparent 38%),
+    linear-gradient(135deg, #DCE9FA 0%, #C9DDF7 46%, #F8FBFF 100%);
+  background-attachment: fixed;
+}
+.apple-crystal-glass .app-shell { position: relative; background: transparent; }
+.apple-crystal-glass .app-shell::before,
+.apple-crystal-glass .app-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.apple-crystal-glass .app-shell::before {
+  background:
+    radial-gradient(ellipse at 18% 28%, rgba(255, 255, 255, .52), transparent 25%),
+    radial-gradient(ellipse at 78% 72%, rgba(154, 131, 237, .12), transparent 30%);
+}
+.apple-crystal-glass .app-shell::after {
+  background:
+    linear-gradient(118deg, transparent 0 42%, rgba(255, 255, 255, .16) 42.2% 42.5%, transparent 42.7%),
+    radial-gradient(circle at 82% 22%, rgba(255, 255, 255, .32) 0 2px, transparent 3px),
+    radial-gradient(circle at 16% 76%, rgba(38, 121, 219, .10) 0 3px, transparent 4px);
+  opacity: .8;
+}
+.apple-crystal-glass .main { position: relative; z-index: 1; background: transparent; }
+.apple-crystal-glass .boot-screen,
+.apple-crystal-glass .login-screen,
+.apple-crystal-glass .public-screen {
+  background:
+    radial-gradient(circle at 15% 10%, rgba(154, 131, 237, .22), transparent 30%),
+    radial-gradient(circle at 85% 20%, rgba(88, 201, 216, .20), transparent 30%),
+    linear-gradient(135deg, #DCE9FA, #F8FBFF);
+}
+.apple-crystal-glass .local-mode-banner {
+  background: var(--acg-surface-strong);
+  border-color: var(--acg-border);
+  color: var(--acg-deep);
+  box-shadow: var(--acg-shadow-sm);
+  backdrop-filter: blur(var(--acg-blur));
+  -webkit-backdrop-filter: blur(var(--acg-blur));
+}

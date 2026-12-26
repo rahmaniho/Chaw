@@ -1,0 +1,61 @@
+/* Apple Crystal Glass — design tokens. All selectors are namespaced by the root class. */
+.apple-crystal-glass {
+  --acg-bg: #DCE9FA;
+  --acg-ice: #C9DDF7;
+  --acg-white: #F8FBFF;
+  --acg-blue: #2679DB;
+  --acg-deep: #263F73;
+  --acg-violet: #9A83ED;
+  --acg-pink: #E6A7D0;
+  --acg-aqua: #58C9D8;
+  --acg-mint: #67CDA5;
+  --acg-midnight: #202A40;
+  --acg-slate: #71809A;
+  --acg-amber: #E8AE51;
+  --acg-coral: #E66E7A;
+  --acg-espresso: #49352D;
+  --acg-coffee: #76513D;
+  --acg-caramel: #C99563;
+  --acg-cream: #F5EBDD;
+
+  --acg-surface: rgba(255, 255, 255, .62);
+  --acg-surface-strong: rgba(255, 255, 255, .82);
+  --acg-surface-soft: rgba(255, 255, 255, .38);
+  --acg-border: rgba(255, 255, 255, .82);
+  --acg-border-strong: rgba(255, 255, 255, .96);
+  --acg-shadow: 0 12px 32px rgba(47, 75, 125, .12), inset 0 1px 1px rgba(255, 255, 255, .9);
+  --acg-shadow-float: 0 20px 50px rgba(47, 75, 125, .16), 0 3px 10px rgba(47, 75, 125, .08), inset 0 1px 1px rgba(255, 255, 255, .92);
+  --acg-shadow-inset: inset 0 2px 5px rgba(38, 63, 115, .08), inset 0 -1px 0 rgba(255, 255, 255, .86);
+  --acg-blur: 18px;
+  --acg-radius: 22px;
+  --acg-radius-sm: 15px;
+  --acg-text: #202A40;
+  --acg-muted: #71809A;
+  --acg-primary: #2679DB;
+  --acg-accent: #9A83ED;
+  --acg-coffee: #76513D;
+  --acg-caramel: #C99563;
+
+  /* Map the existing design-system variables without touching the base theme. */
+  --espresso: var(--acg-deep);
+  --espresso-2: var(--acg-deep);
+  --coffee: var(--acg-coffee);
+  --gold: var(--acg-caramel);
+  --gold-soft: var(--acg-cream);
+  --cream: var(--acg-bg);
+  --cream-2: var(--acg-ice);
+  --paper: var(--acg-white);
+  --ink: var(--acg-midnight);
+  --muted: var(--acg-slate);
+  --line: rgba(255, 255, 255, .72);
+  --green: #258C72;
+  --green-soft: rgba(103, 205, 165, .22);
+  --red: #C84F62;
+  --red-soft: rgba(230, 110, 122, .16);
+  --blue: var(--acg-blue);
+  --shadow: var(--acg-shadow);
+  --shadow-sm: 0 5px 18px rgba(47, 75, 125, .10), inset 0 1px 1px rgba(255, 255, 255, .86);
+  --radius: var(--acg-radius);
+  --radius-sm: var(--acg-radius-sm);
+  color-scheme: light;
+}

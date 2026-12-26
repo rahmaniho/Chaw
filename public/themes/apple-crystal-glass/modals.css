@@ -1,0 +1,36 @@
+/* Crystal modal system shared by forms, confirmations and global search. */
+.apple-crystal-glass .modal-backdrop {
+  background: rgba(38, 63, 115, .30);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.apple-crystal-glass .modal {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(145deg, rgba(248, 251, 255, .94), rgba(201, 221, 247, .78));
+  border: 1px solid var(--acg-border-strong);
+  border-radius: 26px;
+  box-shadow: 0 28px 80px rgba(38, 63, 115, .26), inset 0 1px 1px #fff;
+  backdrop-filter: blur(26px) saturate(140%);
+  -webkit-backdrop-filter: blur(26px) saturate(140%);
+}
+.apple-crystal-glass .modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .38), transparent 42%);
+}
+.apple-crystal-glass .modal-header,
+.apple-crystal-glass .modal-footer {
+  background: rgba(248, 251, 255, .66);
+  border-color: rgba(38, 63, 115, .12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.apple-crystal-glass .modal-header h2 { color: var(--acg-deep); }
+.apple-crystal-glass .confirm-modal { background: linear-gradient(145deg, rgba(248, 251, 255, .96), rgba(201, 221, 247, .82)); }
+.apple-crystal-glass .confirm-modal p { color: var(--acg-slate); }
+.apple-crystal-glass .global-search-results { scrollbar-color: rgba(38, 121, 219, .35) transparent; }
