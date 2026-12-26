@@ -25,10 +25,12 @@ export function formatNumber(value) { return Number(value || 0).toLocaleString('
 export function money(value) { return `${formatNumber(value)} تومان`; }
 export function formatDate(value) {
   if (!value) return '—';
-  try { return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(`${String(value).slice(0, 10)}T12:00:00`)); }
-  catch (_) { return String(value).slice(0, 10); }
+  try {
+    const iso = String(value).slice(0, 10);
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
+  } catch (_) { return String(value).slice(0, 10); }
 }
-export function todayJalali() { return state.meta?.today_jalali || new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+export function todayJalali() { return state.meta?.today_jalali || formatDate(new Date().toISOString().slice(0, 10)); }
 export function setToken(token) { state.token = token || ''; if (token) localStorage.setItem('chaw_token', token); else localStorage.removeItem('chaw_token'); }
 export async function api(path, options = {}) {
   if (isLocalMode && path.startsWith('/api/')) {
@@ -71,13 +73,42 @@ export function toast(message, type = 'success') {
   item.querySelector('span').textContent = message; container.appendChild(item);
   setTimeout(() => { item.classList.add('leaving'); setTimeout(() => item.remove(), 250); }, 4200);
 }
-export function openModal({ title, body, submitLabel = 'ثبت و ذخیره', onSubmit, wide = false, hideSubmit = false }) {
+let activeModalClose = null;
+export function setElementInert(element, inert) {
+  if (!element) return;
+  element.inert = inert;
+  if (inert) element.setAttribute('inert', ''); else element.removeAttribute('inert');
+}
+export function closeActiveModal() { if (activeModalClose) activeModalClose(); }
+export function openModal({ title, body, submitLabel = 'ثبت و ذخیره', onSubmit, onClose, wide = false, hideSubmit = false }) {
   const root = $('#modal-root'); if (!root) return null;
-  root.innerHTML = `<div class="modal-backdrop"><section class="modal ${wide ? 'modal-wide' : ''}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}"><header class="modal-header"><h2>${escapeHtml(title)}</h2><button type="button" class="icon-button" data-modal-close aria-label="بستن">${icon('close')}</button></header><form id="modal-form"><div class="modal-body">${body}</div><footer class="modal-footer">${hideSubmit ? '' : `<button type="button" class="button secondary" data-modal-close>انصراف</button><button type="submit" class="button primary">${escapeHtml(submitLabel)}</button>`}</footer></form></section></div>`;
+  if (activeModalClose) activeModalClose();
+  const previousFocus = document.activeElement;
+  const appRoot = $('#app'); const appWasInert = appRoot?.inert || appRoot?.hasAttribute('inert');
+  setElementInert(appRoot, true);
+  let closed = false;
+  root.innerHTML = `<div class="modal-backdrop"><section class="modal ${wide ? 'modal-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><h2 id="modal-title">${escapeHtml(title)}</h2><button type="button" class="icon-button" data-modal-close aria-label="بستن پنجره">${icon('close')}</button></header><form id="modal-form"><div class="modal-body">${body}</div><footer class="modal-footer">${hideSubmit ? '' : `<button type="button" class="button secondary" data-modal-close>انصراف</button><button type="submit" class="button primary">${escapeHtml(submitLabel)}</button>`}</footer></form></section></div>`;
   const form = $('#modal-form', root); const backdrop = $('.modal-backdrop', root);
-  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey); };
-  const onKey = event => { if (event.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
+  const focusable = () => $$('button, [href], input:not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])', root).filter(element => !element.disabled && element.getClientRects().length);
+  const close = () => {
+    if (closed) return; closed = true;
+    root.innerHTML = ''; document.removeEventListener('keydown', onKey); setScrollLock(false);
+    setElementInert(appRoot, Boolean(appWasInert));
+    if (activeModalClose === close) activeModalClose = null;
+    if (previousFocus?.isConnected) previousFocus.focus();
+    onClose?.();
+  };
+  activeModalClose = close;
+  const onKey = event => {
+    if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+    if (event.key !== 'Tab') return;
+    const items = focusable(); if (!items.length) return;
+    const first = items[0]; const last = items[items.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', onKey); setScrollLock(true);
+  enhanceResponsiveTables(root);
   $$('[data-modal-close]', root).forEach(button => button.addEventListener('click', close));
   backdrop.addEventListener('click', event => { if (event.target === backdrop) close(); });
   form.addEventListener('submit', async event => {
@@ -85,16 +116,37 @@ export function openModal({ title, body, submitLabel = 'ثبت و ذخیره', o
     try { await onSubmit?.(form, Object.fromEntries(new FormData(form))); close(); }
     catch (error) { toast(error.message, 'error'); if (submit) { submit.disabled = false; submit.classList.remove('loading'); } }
   });
+  enhanceAccessibility(root);
   setTimeout(() => form.querySelector('input:not([type=hidden]), select, textarea')?.focus(), 50);
   return form;
 }
 export function confirmAction(message, confirmLabel = 'تأیید') {
   return new Promise(resolve => {
     const root = $('#modal-root'); if (!root) return resolve(false);
-    root.innerHTML = `<div class="modal-backdrop"><section class="modal confirm-modal" role="dialog" aria-modal="true"><div class="confirm-icon">${icon('alert', 28)}</div><h2>اطمینان از عملیات</h2><p>${escapeHtml(message)}</p><footer class="modal-footer"><button class="button secondary" data-confirm="no">انصراف</button><button class="button danger" data-confirm="yes">${escapeHtml(confirmLabel)}</button></footer></section></div>`;
-    const close = value => { root.innerHTML = ''; resolve(value); };
+    if (activeModalClose) activeModalClose();
+    const previousFocus = document.activeElement; let closed = false;
+    const appRoot = $('#app'); const appWasInert = appRoot?.inert || appRoot?.hasAttribute('inert');
+    setElementInert(appRoot, true);
+    root.innerHTML = `<div class="modal-backdrop"><section class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message"><div class="confirm-icon">${icon('alert', 28)}</div><h2 id="confirm-title">اطمینان از عملیات</h2><p id="confirm-message">${escapeHtml(message)}</p><footer class="modal-footer"><button type="button" class="button secondary" data-confirm="no">انصراف</button><button type="button" class="button danger" data-confirm="yes">${escapeHtml(confirmLabel)}</button></footer></section></div>`;
+    const close = value => {
+      if (closed) return; closed = true;
+      root.innerHTML = ''; document.removeEventListener('keydown', onKey); setScrollLock(false);
+      setElementInert(appRoot, Boolean(appWasInert));
+      if (activeModalClose === close) activeModalClose = null;
+      if (previousFocus?.isConnected) previousFocus.focus(); resolve(value);
+    };
+    activeModalClose = close;
+    const onKey = event => {
+      if (event.key === 'Escape') { event.preventDefault(); close(false); return; }
+      if (event.key !== 'Tab') return;
+      const items = $$('button', root); const first = items[0]; const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey); setScrollLock(true);
     $('[data-confirm=no]', root).onclick = () => close(false); $('[data-confirm=yes]', root).onclick = () => close(true);
     $('.modal-backdrop', root).onclick = event => { if (event.target.classList.contains('modal-backdrop')) close(false); };
+    setTimeout(() => $('[data-confirm=no]', root)?.focus(), 30);
   });
 }
 export async function copyText(text) {
@@ -114,6 +166,54 @@ export function pageHeader(title, subtitle, actions = '') {
 export function loadingState() { return `<div class="loading-state"><span class="spinner"></span><p>در حال دریافت اطلاعات…</p></div>`; }
 export function errorState(error) { return `<div class="empty-state error-state">${icon('alert', 34)}<h3>مشکلی پیش آمد</h3><p>${escapeHtml(error.message)}</p><button class="button secondary" onclick="location.reload()">تلاش دوباره</button></div>`; }
 export function debounce(fn, delay = 300) { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), delay); }; }
+
+// Derive the lock from visible overlays so nested drawer/modal lifecycles cannot leak it.
+export function setScrollLock() {
+  const locked = Boolean(document.querySelector('.modal-backdrop, .mobile-drawer.is-open'));
+  document.body.classList.toggle('scroll-locked', locked);
+}
+
+let enhancementSequence = 0;
+export function enhanceResponsiveTables(root = document) {
+  $$('table.data-table, table.preview-table', root).forEach(table => {
+    const headers = $$('thead th', table).map((header, index, all) => header.textContent.trim() || (index === all.length - 1 ? 'عملیات' : `ستون ${index + 1}`));
+    $$('tbody tr', table).forEach(row => {
+      $$('td', row).forEach((cell, index) => {
+        if (!cell.dataset.label) cell.dataset.label = headers[index] || `ستون ${index + 1}`;
+        cell.classList.toggle('cell-primary', index === 0);
+        cell.classList.toggle('cell-actions', index === headers.length - 1);
+      });
+    });
+    table.dataset.responsiveReady = 'true';
+    table.parentElement?.classList.add('table-wrap-responsive');
+  });
+}
+
+export function enhanceAccessibility(root = document) {
+  $$('.field', root).forEach(field => {
+    const control = field.querySelector('input:not([type=hidden]):not([type=radio]):not([type=checkbox]), select, textarea');
+    const label = [...field.querySelectorAll('label')].find(item => control && !item.contains(control));
+    if (control && label && !label.htmlFor) {
+      if (!control.id) control.id = `chaw-field-${++enhancementSequence}`;
+      label.htmlFor = control.id;
+    }
+    if (control && !control.getAttribute('aria-label') && !label?.htmlFor && control.placeholder) control.setAttribute('aria-label', control.placeholder);
+    if (control?.type === 'number' && !control.getAttribute('inputmode')) control.setAttribute('inputmode', control.step === 'any' ? 'decimal' : 'numeric');
+  });
+  $$('label', root).forEach(label => {
+    if (label.htmlFor || label.querySelector('input, select, textarea')) return;
+    const control = label.parentElement?.querySelector('input:not([type=hidden]):not([type=radio]):not([type=checkbox]), select, textarea');
+    if (control && !control.id) { control.id = `chaw-field-${++enhancementSequence}`; label.htmlFor = control.id; }
+  });
+  $$('button.icon-button', root).forEach(button => {
+    if (!button.getAttribute('aria-label')) button.setAttribute('aria-label', button.title || button.textContent.trim() || 'عملیات');
+  });
+  $$('input[type=search]', root).forEach(input => {
+    if (!input.getAttribute('aria-label') && input.placeholder) input.setAttribute('aria-label', input.placeholder);
+    input.closest('.search-box')?.setAttribute('role', 'search');
+  });
+}
+
 export function formatQuantity(value, unit) { return `${Number(value || 0).toLocaleString('fa-IR')} ${unitLabel(unit)}`; }
 export function unitLabel(unit) { return ({ kg: 'کیلوگرم', g: 'گرم', package: 'بسته', count: 'عدد' })[unit] || unit; }
 export function saleTypeLabel(type) { return type === 'wholesale' ? 'عمده' : 'خرده'; }

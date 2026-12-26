@@ -87,9 +87,9 @@ function ledgerForCustomer(customerId) {
 }
 function jalaliMonthRange() {
   const jalaali = require('jalaali-js');
-  const now = jalaali.toJalaali(new Date());
-  const start = jalaali.toGregorian(now.jy, now.jm, 1);
-  const next = now.jm === 12 ? jalaali.toGregorian(now.jy + 1, 1, 1) : jalaali.toGregorian(now.jy, now.jm + 1, 1);
+  const [jy, jm] = persianDate(todayISO()).split('/').map(Number);
+  const start = jalaali.toGregorian(jy, jm, 1);
+  const next = jm === 12 ? jalaali.toGregorian(jy + 1, 1, 1) : jalaali.toGregorian(jy, jm + 1, 1);
   const iso = date => `${date.gy}-${String(date.gm).padStart(2, '0')}-${String(date.gd).padStart(2, '0')}`;
   const last = new Date(Date.UTC(next.gy, next.gm - 1, next.gd) - 86400000).toISOString().slice(0, 10);
   return { from: iso(start), to: last };

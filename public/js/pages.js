@@ -27,6 +27,18 @@ function productOptions(products, selected) {
 function dateInput(value) { return `<input type="text" name="invoice_date" value="${escapeHtml(faDigits(value || todayJalali()))}" placeholder="۱۴۰۵/۱۰/۰۵" dir="ltr" required>`; }
 function transactionDateInput(value) { return `<input type="text" name="transaction_date" value="${escapeHtml(faDigits(value || todayJalali()))}" placeholder="۱۴۰۵/۱۰/۰۵" dir="ltr" required>`; }
 
+// A dependency-free visualization of invoices already returned by the dashboard API.
+function dashboardChart(data) {
+  const invoices = (data.recent_invoices || []).filter(invoice => invoice.kind !== 'return').slice(0, 6).reverse();
+  const maximum = Math.max(1, ...invoices.map(invoice => Number(invoice.total) || 0));
+  const bars = invoices.map(invoice => {
+    const value = Number(invoice.total) || 0;
+    const height = Math.max(8, Math.round(value / maximum * 100));
+    return `<div class="chart-bar" title="${escapeHtml(invoice.invoice_number)} · ${money(value)}"><span class="chart-bar-value">${formatNumber(value)}</span><span class="chart-bar-fill" style="height:${height}%"></span><small>${formatDate(invoice.invoice_date)}</small></div>`;
+  }).join('');
+  return `<section class="card dashboard-chart"><div class="card-header"><div><h2>فروش اخیر</h2><p>مبالغ فاکتورهای ثبت‌شده، بدون تغییر در محاسبات</p></div><span class="small muted">${formatNumber(invoices.length)} فاکتور اخیر</span></div>${invoices.length ? `<div class="chart-bars" role="img" aria-label="نمودار مبالغ شش فاکتور اخیر">${bars}</div>` : '<div class="chart-empty">با ثبت اولین فاکتور، نمودار فروش اینجا نمایش داده می‌شود.</div>'}</section>`;
+}
+
 // ---------- Dashboard ----------
 export async function renderDashboard(page) {
   page.innerHTML = loadingState(); const data = await api('/api/dashboard');
@@ -37,9 +49,10 @@ export async function renderDashboard(page) {
     ['فاکتورهای امروز', data.invoices_today, 'invoice', ''], ['تعداد مشتریان', data.customers_count, 'customers', '']
   ];
   page.innerHTML = `
-    <section class="dashboard-hero"><div class="hero-content"><div><div class="hero-eyebrow">CHAW COFFEE · Simple. Fast. Accurate.</div><h1>سلام ${escapeHtml(state.user?.name || 'مدیر فروشگاه')}، روزت مبارک</h1><p>همه‌چیز برای یک فروش سریع و دقیق آماده است.</p></div><div class="hero-actions"><a class="button primary" href="#/invoice/new">${icon('plus', 18)} صدور فاکتور جدید</a><a class="button secondary" href="#/reports">${icon('reports', 18)} گزارش فروش</a></div></div></section>
+    <section class="dashboard-hero"><div class="hero-content"><div><div class="hero-eyebrow">CHAW COFFEE · Simple. Fast. Accurate.<span class="dashboard-date">${formatDate(data.today)}</span></div><h1>سلام ${escapeHtml(state.user?.name || 'مدیر فروشگاه')}، روزت مبارک</h1><p>همه‌چیز برای یک فروش سریع و دقیق آماده است.</p></div><div class="hero-actions"><a class="button primary" href="#/invoice/new">${icon('plus', 18)} صدور فاکتور جدید</a><a class="button secondary" href="#/reports">${icon('reports', 18)} گزارش فروش</a></div></div></section>
     <div class="stats-grid">${stats.map(([label, value, iconName, cls]) => `<article class="card stat-card ${cls}"><div class="stat-top"><span>${label}</span><span class="stat-icon">${icon(iconName, 18)}</span></div><div class="stat-value ${['فاکتورهای امروز','تعداد مشتریان'].includes(label) ? 'small-value' : ''}">${['فاکتورهای امروز','تعداد مشتریان'].includes(label) ? formatNumber(value) : money(value)}</div><div class="stat-foot">${label === 'بدهی مشتریان' ? 'مانده قابل دریافت' : label === 'سود ناخالص ماه' ? 'بر اساس بهای تمام‌شده' : 'داده زنده از دیتابیس'}</div></article>`).join('')}</div>
-    <div class="card" style="margin-bottom:18px"><div class="card-header"><div><h2>میانبرهای عملیات روزانه</h2><p>مسیر کوتاه از ثبت تا دریافت وجه</p></div></div><div class="quick-grid">
+    ${dashboardChart(data)}
+    <div class="card quick-actions-card" style="margin-bottom:18px"><div class="card-header"><div><h2>میانبرهای عملیات روزانه</h2><p>مسیر کوتاه از ثبت تا دریافت وجه</p></div></div><div class="quick-grid">
       <a class="quick-action" href="#/invoice/new">${icon('invoice', 23)}<span>صدور فاکتور</span></a><a class="quick-action" href="#/customers">${icon('customers', 23)}<span>ثبت مشتری</span></a><a class="quick-action" href="#/products">${icon('products', 23)}<span>ثبت محصول</span></a><a class="quick-action" href="#/transactions?type=receipt">${icon('wallet', 23)}<span>ثبت دریافت وجه</span></a><a class="quick-action" href="#/transactions?type=expense">${icon('transactions', 23)}<span>ثبت هزینه</span></a><a class="quick-action" href="#/reports">${icon('reports', 23)}<span>گزارش فروش</span></a>
     </div></div>
     <div class="dashboard-columns"><section class="card"><div class="card-header"><div><h2>آخرین فاکتورها</h2><p>تازه‌ترین فروش‌های ثبت‌شده</p></div><a href="#/invoices">همه فاکتورها ${icon('arrow', 14)}</a></div>${data.recent_invoices.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>فاکتور</th><th>مشتری</th><th>مبلغ</th><th>وضعیت</th></tr></thead><tbody>${data.recent_invoices.map(invoice => `<tr><td><a class="row-title" href="#/invoice/${invoice.id}">${escapeHtml(invoice.invoice_number)}</a><div class="row-sub">${formatDate(invoice.invoice_date)}</div></td><td>${escapeHtml(invoice.customer_company || invoice.customer_name)}<div class="row-sub">${saleTypeLabel(invoice.sale_type)}</div></td><td>${moneyCell(invoice.total)}</td><td>${statusBadge(invoice.status)}</td></tr>`).join('')}</tbody></table></div>` : emptyState('هنوز فاکتوری ثبت نشده', 'با صدور اولین فاکتور، اینجا نمایش داده می‌شود.', '<a class="button primary small" href="#/invoice/new">صدور فاکتور</a>')}</section>
@@ -157,45 +170,83 @@ function invoiceItemRow(item, products) {
   const selected = item.product_id || ''; const product = products.find(p => String(p.id) === String(selected));
   return `<div class="invoice-item-row" data-row><div class="item-product"><label>محصول</label><select name="product_id" required>${productOptions(products, selected)}</select></div><div><label>مقدار</label><input name="quantity" type="number" step="any" min="0.001" value="${escapeHtml(item.quantity || '')}" required></div><div><label>واحد</label><select name="unit">${[['kg','kg'],['g','g'],['package','بسته'],['count','عدد']].map(([v,l]) => `<option value="${v}" ${item.unit === v || (!item.unit && product?.unit === v) ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div><label>قیمت واحد</label><input name="unit_price" type="number" min="0" value="${escapeHtml(item.unit_price || '')}" placeholder="خودکار"></div><button type="button" class="icon-button remove-item" data-remove-row title="حذف ردیف">${icon('close', 16)}</button><div class="invoice-item-meta"><span>تخفیف ردیف: <input name="discount" type="number" min="0" value="${escapeHtml(item.discount || 0)}" style="width:90px;padding:4px 6px;font-size:10px"></span><span class="line-total">مبلغ ردیف: ۰</span></div></div>`;
 }
-function jsNumber(value) { const normalized = String(value ?? '').replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,\s]/g, ''); return Number(normalized) || 0; }
+function jsNumber(value) {
+  const normalized = String(value ?? '')
+    .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[,\s]/g, '');
+  const number = Number(normalized);
+  return Number.isFinite(number) ? number : 0;
+}
 function jsConvert(quantity, from, to) { if (from === to) return Number(quantity); const mass = { kg: 1000, g: 1 }; if (mass[from] && mass[to]) return Number(quantity) * mass[from] / mass[to]; return Number(quantity); }
 function jsPrice(product, unit, saleType) { const base = saleType === 'wholesale' ? Number(product.wholesale_price) : Number(product.retail_price); return Math.round(base * jsConvert(1, unit, product.unit)); }
+function productPickerCard(product, saleType) {
+  const price = jsPrice(product, product.unit, saleType);
+  return `<article class="product-picker-card" data-product-id="${product.id}"><div><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code || '')} · ${escapeHtml(product.category_name || 'بدون دسته‌بندی')}</small><small>${formatNumber(price)} تومان · موجودی ${formatNumber(product.stock)} ${unitLabel(product.unit)}</small></div><button type="button" class="button secondary" data-add-product="${product.id}" aria-label="افزودن ${escapeHtml(product.name)} به فاکتور">${icon('plus', 15)} افزودن</button></article>`;
+}
 
 export async function renderInvoiceForm(page, id = null) {
-  page.innerHTML = loadingState(); const [products, customers] = await Promise.all([api('/api/products'), api('/api/customers')]); const invoice = id ? await api(`/api/invoices/${id}`) : null;
+  page.innerHTML = loadingState(); const [products, customers, categories] = await Promise.all([api('/api/products'), api('/api/customers'), api('/api/categories').catch(() => [])]); const invoice = id ? await api(`/api/invoices/${id}`) : null;
   const editing = Boolean(invoice); const isIssued = invoice?.status === 'issued'; const items = invoice?.items?.length ? invoice.items : [{}];
   page.innerHTML = `${pageHeader(editing ? `ویرایش ${invoice.invoice_number}` : 'صدور فاکتور جدید', 'در کمتر از یک دقیقه مشتری و کالا را انتخاب کنید و فاکتور را ثبت کنید', `<a class="button secondary" href="#/invoices">${icon('arrow', 16)} بازگشت</a>`)}
   <form id="invoice-form"><div class="invoice-layout"><div><section class="card invoice-form-card"><div class="invoice-section"><div class="section-title"><span class="step">۱</span><div><h2>مشتری و نوع فروش</h2><p>مشتری موجود را انتخاب یا سریع ثبت کنید</p></div></div><div class="form-grid"><div class="field"><label class="required">مشتری</label><div style="display:flex;gap:7px"><select name="customer_id" required>${customerOptions(customers, invoice?.customer_id)}</select><button type="button" class="button secondary" id="quick-customer" title="ثبت سریع مشتری">${icon('plus', 17)}</button></div></div><div class="field"><label>نوع فروش</label><div class="radio-cards"><label class="radio-card"><input type="radio" name="sale_type" value="retail" ${invoice?.sale_type !== 'wholesale' ? 'checked' : ''}><span>${icon('user', 16)} خرده</span></label><label class="radio-card"><input type="radio" name="sale_type" value="wholesale" ${invoice?.sale_type === 'wholesale' ? 'checked' : ''}><span>${icon('customers', 16)} عمده</span></label></div></div><div class="field"><label>تاریخ شمسی</label>${dateInput(invoice?.invoice_date ? formatDate(invoice.invoice_date) : todayJalali())}</div><div class="field"><label class="checkbox-row"><input type="checkbox" name="is_proforma" ${invoice?.is_proforma ? 'checked' : ''} ${isIssued ? 'disabled' : ''}> ذخیره به‌صورت پیش‌فاکتور (بدون اثر انبار)</label></div></div></div>
-  <div class="invoice-section"><div class="section-title"><span class="step">۲</span><div><h2>محصولات فاکتور</h2><p>قیمت واحد بر اساس نوع فروش پیشنهاد می‌شود و قابل ویرایش است</p></div><button type="button" class="button ghost small" id="add-item">${icon('plus', 15)} افزودن ردیف</button></div><div class="invoice-items" id="invoice-items">${items.map(item => invoiceItemRow(item, products)).join('')}</div></div>
-  <div class="invoice-section"><div class="section-title"><span class="step">۳</span><div><h2>تسویه و توضیحات</h2><p>پرداخت واقعی یک تراکنش مالی می‌سازد</p></div></div><div class="form-grid"><div class="field"><label>تخفیف کلی (تومان)</label><input name="discount" type="number" min="0" value="${escapeHtml(invoice?.header_discount || 0)}"></div><div class="field"><label>هزینه حمل (تومان)</label><input name="shipping" type="number" min="0" value="${escapeHtml(invoice?.shipping || 0)}"></div><div class="field"><label>مبلغ پرداخت‌شده (تومان)</label><input name="paid" type="number" min="0" value="${escapeHtml(invoice?.paid || 0)}"></div><div class="field"><label>روش پرداخت</label><select name="payment_method">${[['cash','نقدی'],['card','کارت‌خوان'],['transfer','انتقال بانکی']].map(([v,l]) => `<option value="${v}" ${invoice?.payment_method === v || (!invoice?.payment_method && v === 'cash') ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="field"><label>دسته دریافت</label><select name="payment_category"><option value="debt">بابت بدهی فاکتور</option><option value="advance">علی‌الحساب</option></select></div><div class="field full"><label>توضیحات فاکتور</label><textarea name="notes">${escapeHtml(invoice?.notes || '')}</textarea></div></div></div></section></div>
+  <div class="invoice-section"><div class="section-title"><span class="step">۲</span><div><h2>محصولات فاکتور</h2><p>قیمت واحد بر اساس نوع فروش پیشنهاد می‌شود و قابل ویرایش است</p></div><button type="button" class="button ghost small" id="add-item">${icon('plus', 15)} افزودن ردیف</button></div><details class="product-picker" id="product-picker" open><summary class="product-picker-summary"><div><strong>انتخاب سریع کالا</strong><small>جست‌وجو، دسته‌بندی و افزودن به ردیف‌های فاکتور</small></div><span class="small muted">${icon('products', 18)}</span></summary><div class="product-picker-content"><div class="product-picker-controls"><div class="search-box">${icon('search', 18)}<input id="product-picker-search" type="search" placeholder="جست‌وجوی کالا یا کد…" autocomplete="off"></div><button type="button" class="button secondary small" id="product-picker-clear">پاک کردن</button></div><div class="product-category-filter" id="product-category-filter" aria-label="دسته‌بندی کالاها"><button type="button" class="category-chip active" data-picker-category="">همه کالاها</button>${categories.map(category => `<button type="button" class="category-chip" data-picker-category="${category.id}">${escapeHtml(category.name)}</button>`).join('')}</div><div class="product-picker-grid" id="product-picker-grid"></div></div></details><div class="invoice-cart-meta"><span>اقلام انتخاب‌شده: <strong id="invoice-item-count">۰</strong></span><span>مبلغ جاری: <strong id="invoice-cart-total">۰ تومان</strong></span></div><div class="invoice-items" id="invoice-items">${items.map(item => invoiceItemRow(item, products)).join('')}</div></div>
+  <div class="invoice-section"><div class="section-title"><span class="step">۳</span><div><h2>تسویه و توضیحات</h2><p>پرداخت واقعی یک تراکنش مالی می‌سازد</p></div></div><div class="form-grid"><div class="field"><label for="invoice-header-discount">تخفیف کلی (تومان)</label><input id="invoice-header-discount" name="discount" type="number" min="0" value="${escapeHtml(invoice?.header_discount || 0)}"></div><div class="field"><label>هزینه حمل (تومان)</label><input name="shipping" type="number" min="0" value="${escapeHtml(invoice?.shipping || 0)}"></div><div class="field"><label>مبلغ پرداخت‌شده (تومان)</label><input name="paid" type="number" min="0" value="${escapeHtml(invoice?.paid || 0)}"></div><div class="field"><label>روش پرداخت</label><select name="payment_method">${[['cash','نقدی'],['card','کارت‌خوان'],['transfer','انتقال بانکی']].map(([v,l]) => `<option value="${v}" ${invoice?.payment_method === v || (!invoice?.payment_method && v === 'cash') ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="field"><label>دسته دریافت</label><select name="payment_category"><option value="debt">بابت بدهی فاکتور</option><option value="advance">علی‌الحساب</option></select></div><div class="field full"><label>توضیحات فاکتور</label><textarea name="notes">${escapeHtml(invoice?.notes || '')}</textarea></div></div></div></section></div>
   <aside class="card invoice-summary"><div class="card-header"><div><h2>خلاصه فاکتور</h2><p>محاسبه خودکار و زنده</p></div>${icon('invoice', 22)}</div><div class="summary-lines"><div class="summary-line"><span>جمع محصولات</span><strong id="sum-subtotal">۰ تومان</strong></div><div class="summary-line"><span>تخفیف‌ها</span><strong id="sum-discount">۰ تومان</strong></div><div class="summary-line"><span>هزینه حمل</span><strong id="sum-shipping">۰ تومان</strong></div><div class="summary-line total"><span>مبلغ نهایی</span><strong id="sum-total">۰ تومان</strong></div><div class="summary-line"><span>پرداخت‌شده</span><strong id="sum-paid">۰ تومان</strong></div><div class="summary-line balance"><span>مانده بدهی</span><strong id="sum-balance">۰ تومان</strong></div></div><div class="field-hint">با ثبت فاکتور قطعی، موجودی کالا و حساب مشتری در یک تراکنش به‌روز می‌شوند.</div><div style="display:flex;flex-direction:column;gap:8px;margin-top:18px">${!isIssued ? `<button type="submit" class="button secondary full" name="intent" value="draft">${icon('copy', 16)} ذخیره پیش‌نویس</button>` : ''}<button type="submit" class="button primary full" name="intent" value="issued">${icon('check', 17)} ${editing ? 'ذخیره تغییرات' : 'ثبت نهایی فاکتور'}</button></div></aside></div></form>`;
   const form = $('#invoice-form', page); const itemsContainer = $('#invoice-items', page);
   const selectedSaleType = () => form.querySelector('[name=sale_type]:checked')?.value || 'retail';
+  const pickerGrid = $('#product-picker-grid', form); const pickerSearch = $('#product-picker-search', form);
+  let pickerCategory = '';
+  const renderPicker = () => {
+    if (!pickerGrid) return;
+    const query = (pickerSearch?.value || '').trim().toLowerCase();
+    const filtered = products.filter(product => {
+      const matchesCategory = !pickerCategory || String(product.category_id) === String(pickerCategory);
+      const matchesQuery = !query || [product.name, product.code, product.category_name].some(value => String(value || '').toLowerCase().includes(query));
+      return matchesCategory && matchesQuery;
+    });
+    pickerGrid.innerHTML = filtered.length ? filtered.map(product => productPickerCard(product, selectedSaleType())).join('') : '<div class="product-picker-empty">کالایی با این جست‌وجو یا دسته‌بندی پیدا نشد.</div>';
+  };
+  const addProduct = product => {
+    if (!product) return;
+    const rows = $$('.invoice-item-row', itemsContainer);
+    if (rows.length === 1 && !rows[0].querySelector('[name=product_id]')?.value) rows[0].remove();
+    itemsContainer.insertAdjacentHTML('beforeend', invoiceItemRow({ product_id: product.id, quantity: 1, unit: product.unit, unit_price: jsPrice(product, product.unit, selectedSaleType()), discount: 0 }, products));
+    updateTotals(); toast(`${product.name} به فاکتور اضافه شد.`);
+  };
   const updateTotals = () => {
     let subtotal = 0; let lineDiscount = 0;
     $$('.invoice-item-row', form).forEach(row => {
-      const quantity = jsNumber(row.querySelector('[name=quantity]').value); const price = jsNumber(row.querySelector('[name=unit_price]').value); const discount = jsNumber(row.querySelector('[name=discount]').value); const line = Math.max(0, Math.round(quantity * price) - discount); subtotal += Math.round(quantity * price); lineDiscount += discount; row.querySelector('.line-total').textContent = `مبلغ ردیف: ${money(line)}`;
+      const quantity = jsNumber(row.querySelector('[name=quantity]').value); const price = jsNumber(row.querySelector('[name=unit_price]').value); const discount = jsNumber(row.querySelector('[name=discount]').value); const gross = Math.round(quantity * price); const line = gross - discount; subtotal += gross; lineDiscount += discount; row.querySelector('.line-total').textContent = `مبلغ ردیف: ${money(line)}`;
     });
-    const headerDiscount = jsNumber(form.querySelector('[name=discount]').value); const shipping = jsNumber(form.querySelector('[name=shipping]').value); const paid = jsNumber(form.querySelector('[name=paid]').value); const total = Math.max(0, subtotal - lineDiscount - headerDiscount + shipping);
-    $('#sum-subtotal', form).textContent = money(subtotal); $('#sum-discount', form).textContent = money(lineDiscount + headerDiscount); $('#sum-shipping', form).textContent = money(shipping); $('#sum-total', form).textContent = money(total); $('#sum-paid', form).textContent = money(paid); $('#sum-balance', form).textContent = money(Math.max(0, total - paid));
+    const headerDiscount = jsNumber($('#invoice-header-discount', form).value); const shipping = jsNumber(form.querySelector('[name=shipping]').value); const paid = jsNumber(form.querySelector('[name=paid]').value); const total = subtotal - lineDiscount - headerDiscount + shipping;
+    // Keep the live preview faithful to the server formula; validation errors must not be hidden by clamping.
+    $('#sum-subtotal', form).textContent = money(subtotal); $('#sum-discount', form).textContent = money(lineDiscount + headerDiscount); $('#sum-shipping', form).textContent = money(shipping); $('#sum-total', form).textContent = money(total); $('#sum-paid', form).textContent = money(paid); $('#sum-balance', form).textContent = money(total - paid);
+    const selectedRows = $$('.invoice-item-row', form).filter(row => row.querySelector('[name=product_id]')?.value);
+    const itemCount = $('#invoice-item-count', form); if (itemCount) itemCount.textContent = formatNumber(selectedRows.length);
+    const cartTotal = $('#invoice-cart-total', form); if (cartTotal) cartTotal.textContent = money(total);
   };
-  form.addEventListener('input', event => { if (event.target.matches('input')) updateTotals(); });
+  form.addEventListener('input', event => { if (event.target.closest('.invoice-item-row') || ['discount', 'shipping', 'paid'].includes(event.target.name)) updateTotals(); });
   form.addEventListener('change', event => {
-    if (event.target.matches('[name=sale_type]')) { $$('.invoice-item-row', form).forEach(row => { const select = row.querySelector('[name=product_id]'); const option = select.selectedOptions[0]; if (option?.value) { const product = products.find(p => String(p.id) === String(option.value)); if (product) row.querySelector('[name=unit_price]').value = jsPrice(product, row.querySelector('[name=unit]').value, selectedSaleType()); } }); }
+    if (event.target.matches('[name=sale_type]')) { $$('.invoice-item-row', form).forEach(row => { const select = row.querySelector('[name=product_id]'); const option = select.selectedOptions[0]; if (option?.value) { const product = products.find(p => String(p.id) === String(option.value)); if (product) row.querySelector('[name=unit_price]').value = jsPrice(product, row.querySelector('[name=unit]').value, selectedSaleType()); } }); renderPicker(); }
     if (event.target.matches('[name=product_id]')) { const row = event.target.closest('[data-row]'); const option = event.target.selectedOptions[0]; const product = products.find(p => String(p.id) === String(option?.value)); if (product) { row.querySelector('[name=unit]').value = product.unit; row.querySelector('[name=unit_price]').value = jsPrice(product, product.unit, selectedSaleType()); } }
     updateTotals();
   });
   $('#add-item', form).onclick = () => { itemsContainer.insertAdjacentHTML('beforeend', invoiceItemRow({}, products)); updateTotals(); };
+  pickerSearch?.addEventListener('input', renderPicker);
+  $('#product-picker-clear', form).onclick = () => { if (pickerSearch) pickerSearch.value = ''; pickerCategory = ''; $$('[data-picker-category]', form).forEach(button => button.classList.toggle('active', button.dataset.pickerCategory === '')); renderPicker(); };
+  $$('[data-picker-category]', form).forEach(button => { button.onclick = () => { pickerCategory = button.dataset.pickerCategory || ''; $$('[data-picker-category]', form).forEach(item => item.classList.toggle('active', item === button)); renderPicker(); }; });
+  pickerGrid?.addEventListener('click', event => { const button = event.target.closest('[data-add-product]'); if (button) addProduct(products.find(product => String(product.id) === String(button.dataset.addProduct))); });
   itemsContainer.addEventListener('click', event => { const button = event.target.closest('[data-remove-row]'); if (button) { if ($$('.invoice-item-row', itemsContainer).length === 1) return toast('فاکتور باید حداقل یک ردیف داشته باشد.', 'error'); button.closest('[data-row]').remove(); updateTotals(); } });
   $('#quick-customer', form).onclick = () => openCustomerModal(null, saved => { const select = form.querySelector('[name=customer_id]'); select.insertAdjacentHTML('beforeend', `<option value="${saved.id}" selected>${escapeHtml(saved.company || saved.name)}</option>`); select.value = saved.id; }, false);
   form.addEventListener('submit', async event => {
     event.preventDefault(); const intent = event.submitter?.value || 'issued'; const proforma = form.querySelector('[name=is_proforma]').checked; const status = proforma ? 'draft' : intent;
-    const body = { customer_id: form.querySelector('[name=customer_id]').value, sale_type: selectedSaleType(), invoice_date: form.querySelector('[name=invoice_date]').value, status, is_proforma: proforma, discount: form.querySelector('[name=discount]').value, shipping: form.querySelector('[name=shipping]').value, paid: status === 'issued' ? form.querySelector('[name=paid]').value : 0, payment_method: form.querySelector('[name=payment_method]').value, payment_category: form.querySelector('[name=payment_category]').value, notes: form.querySelector('[name=notes]').value, items: $$('.invoice-item-row', form).map(row => ({ product_id: row.querySelector('[name=product_id]').value, quantity: row.querySelector('[name=quantity]').value, unit: row.querySelector('[name=unit]').value, unit_price: row.querySelector('[name=unit_price]').value, discount: row.querySelector('[name=discount]').value })) };
+    const body = { customer_id: form.querySelector('[name=customer_id]').value, sale_type: selectedSaleType(), invoice_date: form.querySelector('[name=invoice_date]').value, status, is_proforma: proforma, discount: $('#invoice-header-discount', form).value, shipping: form.querySelector('[name=shipping]').value, paid: status === 'issued' ? form.querySelector('[name=paid]').value : 0, payment_method: form.querySelector('[name=payment_method]').value, payment_category: form.querySelector('[name=payment_category]').value, notes: form.querySelector('[name=notes]').value, items: $$('.invoice-item-row', form).map(row => ({ product_id: row.querySelector('[name=product_id]').value, quantity: row.querySelector('[name=quantity]').value, unit: row.querySelector('[name=unit]').value, unit_price: row.querySelector('[name=unit_price]').value, discount: row.querySelector('[name=discount]').value })) };
     const submit = event.submitter; if (submit) submit.disabled = true;
     try { const saved = await api(editing ? `/api/invoices/${invoice.id}` : '/api/invoices', { method: editing ? 'PUT' : 'POST', body }); toast(editing ? 'فاکتور به‌روزرسانی شد.' : status === 'draft' ? 'پیش‌فاکتور ذخیره شد.' : 'فاکتور ثبت و موجودی به‌روز شد.'); go(`#/invoice/${saved.id}`); }
     catch (error) { toast(error.message, 'error'); if (submit) submit.disabled = false; }
   });
-  updateTotals();
+  updateTotals(); renderPicker();
 }
 
 function invoicePreview(invoice) {
@@ -231,8 +282,21 @@ export async function renderTransactions(page) {
   });
 }
 function promptReason(title) {
-  // A small promise-based prompt keeps destructive actions explicit.
-  return new Promise(resolve => { openModal({ title, hideSubmit: true, body: `<div class="field"><textarea id="reason-input" placeholder="دلیل را بنویسید…"></textarea></div><div class="modal-footer"><button type="button" class="button secondary" id="reason-cancel">انصراف</button><button type="button" class="button danger" id="reason-confirm">تأیید</button></div>` }); setTimeout(() => { $('#reason-cancel')?.addEventListener('click', () => { $('#modal-root').innerHTML = ''; resolve(''); }); $('#reason-confirm')?.addEventListener('click', () => { const value = $('#reason-input')?.value.trim(); if (value) { $('#modal-root').innerHTML = ''; resolve(value); } }); }, 0); });
+  // Use the shared modal lifecycle so cancel, Escape and scroll restoration all agree.
+  return new Promise(resolve => {
+    let settled = false;
+    const done = value => { if (!settled) { settled = true; resolve(value); } };
+    openModal({
+      title, submitLabel: 'تأیید',
+      body: `<div class="field"><label for="reason-input">دلیل ابطال</label><textarea id="reason-input" required placeholder="دلیل را بنویسید…"></textarea></div>`,
+      onSubmit: async form => {
+        const value = form.querySelector('#reason-input').value.trim();
+        if (!value) throw new Error('ثبت دلیل الزامی است.');
+        done(value);
+      },
+      onClose: () => done('')
+    });
+  });
 }
 
 // ---------- Inventory ----------

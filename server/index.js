@@ -1,5 +1,6 @@
 const express = require('express');
 const path = require('path');
+const fs = require('fs');
 const api = require('./api');
 
 const app = express();
@@ -17,7 +18,11 @@ app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 app.use('/api', api);
 app.use(express.static(publicDir, { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
-app.get('/share/:token', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+app.get('/share/:token', (req, res) => {
+  // Path-based public links need root-relative assets; hash links remain untouched on Pages.
+  const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8').replace('<head>', '<head><base href="/">');
+  res.type('html').send(html);
+});
 app.get('*', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 app.use((error, req, res, _next) => {

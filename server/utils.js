@@ -18,28 +18,44 @@ function toQuantity(value) {
   if (!Number.isFinite(number)) throw new Error('مقدار وارد شده معتبر نیست.');
   return number;
 }
+function isValidGregorianDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= lengths[month - 1];
+}
+function invalidDate() { throw httpError(400, 'تاریخ وارد شده معتبر نیست.'); }
 function normalizeDate(value) {
   if (!value) return new Date().toISOString().slice(0, 10);
   const raw = latinDigits(value).trim();
   const jalaliMatch = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if (jalaliMatch && Number(jalaliMatch[1]) >= 1300 && Number(jalaliMatch[1]) <= 1700) {
-    const date = jalaali.toGregorian(Number(jalaliMatch[1]), Number(jalaliMatch[2]), Number(jalaliMatch[3]));
+    const [jy, jm, jd] = jalaliMatch.slice(1).map(Number);
+    if (!jalaali.isValidJalaaliDate(jy, jm, jd)) invalidDate();
+    const date = jalaali.toGregorian(jy, jm, jd);
     return `${date.gy}-${String(date.gm).padStart(2, '0')}-${String(date.gd).padStart(2, '0')}`;
   }
-  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoMatch) return isoMatch[0].slice(0, 10);
+  const isoMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?=$|[T\s])/);
+  if (isoMatch) {
+    const [year, month, day] = isoMatch.slice(1).map(Number);
+    if (!isValidGregorianDate(year, month, day)) invalidDate();
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  if (/^\d{4}[-/]/.test(raw)) invalidDate();
   const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) throw new Error('تاریخ وارد شده معتبر نیست.');
+  if (Number.isNaN(parsed.getTime())) invalidDate();
   return parsed.toISOString().slice(0, 10);
 }
 function todayISO() { return new Date().toISOString().slice(0, 10); }
-function todayJalali() {
-  const date = jalaali.toJalaali(new Date());
-  return `${date.jy}/${String(date.jm).padStart(2, '0')}/${String(date.jd).padStart(2, '0')}`;
-}
+function todayJalali() { return persianDate(todayISO()); }
 function persianDate(iso) {
   if (!iso) return '';
-  const date = jalaali.toJalaali(new Date(`${String(iso).slice(0, 10)}T12:00:00Z`));
+  const match = String(iso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) invalidDate();
+  const [year, month, day] = match.slice(1).map(Number);
+  if (!isValidGregorianDate(year, month, day)) invalidDate();
+  // Pass calendar components, not a Date: Date getters are timezone-dependent.
+  const date = jalaali.toJalaali(year, month, day);
   return `${date.jy}/${String(date.jm).padStart(2, '0')}/${String(date.jd).padStart(2, '0')}`;
 }
 function convertQuantity(quantity, from, to) {
@@ -88,7 +104,7 @@ function nextInvoiceNumber(kind = 'sale', date = todayISO()) {
   const settings = getSettings();
   const seq = Number(db.prepare('SELECT COALESCE(MAX(invoice_seq), 0) + 1 AS seq FROM invoices').get().seq);
   const prefix = kind === 'return' ? 'RET' : (settings.invoice_prefix || 'CHAW');
-  const year = jalaali.toJalaali(new Date(`${date}T12:00:00Z`)).jy;
+  const year = persianDate(date).split('/')[0];
   return { seq, number: `${prefix}-${year}-${String(seq).padStart(4, '0')}` };
 }
 function requireFields(body, fields) {
