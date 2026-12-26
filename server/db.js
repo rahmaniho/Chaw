@@ -206,7 +206,7 @@ const defaultSettings = {
   sms_webhook_url: '',
   sms_api_key: '',
   sms_template: 'CHAW COFFEE\nفاکتور {invoice_number}\nمبلغ نهایی: {total} {currency}\nپرداخت‌شده: {paid} {currency}\nمانده حساب: {balance} {currency}\nدریافت PDF: {pdf_url}',
-  theme: 'espresso'
+  theme: 'apple-crystal-glass'
 };
 const settingInsert = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');
 for (const [key, value] of Object.entries(defaultSettings)) settingInsert.run(key, value);
