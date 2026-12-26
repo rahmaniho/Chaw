@@ -1,0 +1,61 @@
+/* Coffee-aware dashboard: crystal financial cards with espresso accents. */
+.apple-crystal-glass .dashboard-hero {
+  background:
+    radial-gradient(circle at 85% 10%, rgba(88, 201, 216, .34), transparent 30%),
+    radial-gradient(circle at 10% 90%, rgba(154, 131, 237, .32), transparent 36%),
+    linear-gradient(125deg, var(--acg-deep), #365A96 58%, #51467E);
+  border: 1px solid rgba(255, 255, 255, .42);
+  box-shadow: 0 20px 44px rgba(38, 63, 115, .24), inset 0 1px 1px rgba(255, 255, 255, .28);
+  color: #fff;
+}
+.apple-crystal-glass .dashboard-hero::after { border-color: rgba(255, 255, 255, .18); box-shadow: 0 0 0 28px rgba(255, 255, 255, .035), 0 0 0 60px rgba(255, 255, 255, .025); }
+.apple-crystal-glass .dashboard-hero h1 { color: #fff; text-shadow: 0 2px 8px rgba(38, 63, 115, .2); }
+.apple-crystal-glass .dashboard-hero p,
+.apple-crystal-glass .dashboard-date { color: rgba(248, 251, 255, .78); }
+.apple-crystal-glass .hero-eyebrow { color: var(--acg-cream); }
+.apple-crystal-glass .hero-actions .button.primary { background: linear-gradient(135deg, var(--acg-caramel), #B67D47); color: var(--acg-espresso); }
+.apple-crystal-glass .hero-actions .button.secondary { background: rgba(255, 255, 255, .14); color: #fff; border-color: rgba(255, 255, 255, .32); }
+.apple-crystal-glass .stats-grid { gap: 14px; }
+.apple-crystal-glass .stat-card {
+  min-height: 132px;
+  padding: 18px;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .78), rgba(201, 221, 247, .34)), var(--acg-surface);
+}
+.apple-crystal-glass .stat-card::after {
+  content: '';
+  position: absolute;
+  width: 90px;
+  height: 90px;
+  left: -30px;
+  top: -35px;
+  border-radius: 50%;
+  background: var(--card-glow, rgba(38, 121, 219, .14));
+  filter: blur(2px);
+  pointer-events: none;
+}
+.apple-crystal-glass .stat-card:nth-child(4n+1) { --card-glow: rgba(38, 121, 219, .20); }
+.apple-crystal-glass .stat-card:nth-child(4n+2) { --card-glow: rgba(154, 131, 237, .22); }
+.apple-crystal-glass .stat-card:nth-child(4n+3) { --card-glow: rgba(88, 201, 216, .22); }
+.apple-crystal-glass .stat-card:nth-child(4n+4) { --card-glow: rgba(230, 167, 208, .20); }
+.apple-crystal-glass .stat-card.accent { background: linear-gradient(135deg, rgba(255, 255, 255, .82), rgba(245, 235, 221, .54)); border-color: rgba(201, 149, 99, .34); }
+.apple-crystal-glass .stat-card.accent .stat-icon { color: var(--acg-coffee); background: linear-gradient(135deg, var(--acg-cream), rgba(201, 149, 99, .28)); }
+.apple-crystal-glass .stat-value { color: var(--acg-deep); font-size: clamp(18px, 2vw, 24px); text-shadow: 0 1px 0 #fff; }
+.apple-crystal-glass .stat-card.positive .stat-value { color: #237A62; }
+.apple-crystal-glass .stat-card.negative .stat-value { color: #B84555; }
+.apple-crystal-glass .stat-foot { color: var(--acg-slate); }
+.apple-crystal-glass .quick-action {
+  background: linear-gradient(135deg, rgba(255, 255, 255, .74), rgba(201, 221, 247, .38));
+  color: var(--acg-coffee);
+  box-shadow: var(--acg-shadow-sm);
+}
+.apple-crystal-glass .quick-action:hover { color: var(--acg-blue); border-color: rgba(38, 121, 219, .30); transform: translateY(-3px); box-shadow: var(--acg-shadow-float); }
+.apple-crystal-glass .quick-action .icon { color: var(--acg-coffee); }
+.apple-crystal-glass .chart-bar-fill {
+  background: linear-gradient(180deg, var(--acg-aqua), var(--acg-blue) 55%, var(--acg-violet));
+  box-shadow: 0 5px 12px rgba(38, 121, 219, .18), inset 0 1px 1px rgba(255, 255, 255, .55);
+}
+.apple-crystal-glass .chart-bar:nth-child(3n+2) .chart-bar-fill { background: linear-gradient(180deg, var(--acg-caramel), var(--acg-coffee)); }
+.apple-crystal-glass .chart-bar:nth-child(3n+3) .chart-bar-fill { background: linear-gradient(180deg, var(--acg-pink), var(--acg-violet)); }
+.apple-crystal-glass .chart-bar-value { color: var(--acg-coffee); }
+.apple-crystal-glass .dashboard-chart .card-header { border-bottom-color: rgba(38, 63, 115, .08); }

@@ -1,0 +1,63 @@
+/* Browser print is intentionally independent from the glass UI. Generated PDF remains untouched. */
+@media print {
+  .apple-crystal-glass,
+  .apple-crystal-glass body,
+  .apple-crystal-glass .app-shell,
+  .apple-crystal-glass .main,
+  .apple-crystal-glass .page,
+  .apple-crystal-glass .public-screen,
+  .apple-crystal-glass .public-invoice,
+  .apple-crystal-glass .public-invoice-body,
+  .apple-crystal-glass .invoice-preview,
+  .apple-crystal-glass .invoice-preview-body,
+  .apple-crystal-glass .card,
+  .apple-crystal-glass .stat-card,
+  .apple-crystal-glass .report-card,
+  .apple-crystal-glass .detail-item,
+  .apple-crystal-glass .product-picker,
+  .apple-crystal-glass .invoice-item-row,
+  .apple-crystal-glass .table-wrap,
+  .apple-crystal-glass .data-table,
+  .apple-crystal-glass .data-table td,
+  .apple-crystal-glass .data-table th,
+  .apple-crystal-glass .preview-table,
+  .apple-crystal-glass .preview-table td,
+  .apple-crystal-glass .preview-table th {
+    background: #fff !important;
+    background-image: none !important;
+    color: #111 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .apple-crystal-glass .app-shell::before,
+  .apple-crystal-glass .app-shell::after,
+  .apple-crystal-glass .card::before,
+  .apple-crystal-glass .stat-card::before,
+  .apple-crystal-glass .stat-card::after,
+  .apple-crystal-glass .invoice-preview::before,
+  .apple-crystal-glass .public-invoice::before,
+  .apple-crystal-glass .modal::before { display: none !important; }
+  .apple-crystal-glass .public-invoice-head,
+  .apple-crystal-glass .invoice-preview-head {
+    background: #fff !important;
+    color: #111 !important;
+    border-bottom: 1px solid #bbb !important;
+  }
+  .apple-crystal-glass .public-invoice-head h1,
+  .apple-crystal-glass .public-invoice-head p,
+  .apple-crystal-glass .invoice-preview-head strong,
+  .apple-crystal-glass .invoice-preview-head span { color: #111 !important; }
+  .apple-crystal-glass .public-meta > div,
+  .apple-crystal-glass .preview-customer,
+  .apple-crystal-glass .demo-credentials { background: #fff !important; border: 1px solid #ddd !important; }
+  .apple-crystal-glass .badge,
+  .apple-crystal-glass .tag { color: #111 !important; background: #fff !important; border: 1px solid #ccc !important; }
+  .apple-crystal-glass .green-text,
+  .apple-crystal-glass .red-text,
+  .apple-crystal-glass .summary-line.total,
+  .apple-crystal-glass .summary-line.total strong { color: #111 !important; }
+  .apple-crystal-glass .chart-bar-fill { background: #999 !important; box-shadow: none !important; }
+}

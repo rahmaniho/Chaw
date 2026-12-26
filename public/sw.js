@@ -1,9 +1,14 @@
-const CACHE = 'chaw-coffee-v5';
+const CACHE = 'chaw-coffee-v6';
 const BASE = new URL('./', self.registration.scope);
 const asset = path => new URL(path, BASE).href;
 const SHELL = [
   '', 'styles.css', 'app.js', 'manifest.webmanifest',
-  'js/core.js', 'js/pages.js', 'js/icons.js', 'js/share-codec.js', 'js/date-utils.js', 'js/local-api.js', 'js/local-pdf.js', 'js/xlsx.js',
+  'js/core.js', 'js/pages.js', 'js/icons.js', 'js/share-codec.js', 'js/date-utils.js', 'js/local-api.js', 'js/local-pdf.js', 'js/xlsx.js', 'js/theme.js',
+  'themes/apple-crystal-glass/index.css', 'themes/apple-crystal-glass/tokens.css', 'themes/apple-crystal-glass/background.css',
+  'themes/apple-crystal-glass/surfaces.css', 'themes/apple-crystal-glass/components.css', 'themes/apple-crystal-glass/dashboard.css',
+  'themes/apple-crystal-glass/forms.css', 'themes/apple-crystal-glass/tables.css', 'themes/apple-crystal-glass/navigation.css',
+  'themes/apple-crystal-glass/modals.css', 'themes/apple-crystal-glass/responsive.css', 'themes/apple-crystal-glass/print.css',
+  'themes/apple-crystal-glass/theme.json',
   'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'vendor/arabic-reshaper.js', 'vendor/bidi.min.js', 'vendor/jalaali.min.js',
   'assets/favicon.svg', 'assets/icon-192.png', 'assets/icon-512.png',
   'fonts/Vazirmatn-Regular.woff2', 'fonts/Vazirmatn-SemiBold.woff2', 'fonts/Vazirmatn-Bold.woff2'

@@ -1,0 +1,40 @@
+/* Readable glass tables; mobile cards retain the existing responsive DOM. */
+.apple-crystal-glass .table-wrap {
+  background: rgba(248, 251, 255, .30);
+  border: 1px solid rgba(255, 255, 255, .68);
+  border-radius: 18px;
+  box-shadow: var(--acg-shadow-inset);
+}
+.apple-crystal-glass .data-table th,
+.apple-crystal-glass .preview-table th {
+  color: var(--acg-deep);
+  background: rgba(201, 221, 247, .52);
+  border-bottom: 1px solid rgba(38, 63, 115, .12);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .65);
+}
+.apple-crystal-glass .data-table td,
+.apple-crystal-glass .preview-table td {
+  color: var(--acg-midnight);
+  background: rgba(248, 251, 255, .26);
+  border-bottom-color: rgba(38, 63, 115, .09);
+}
+.apple-crystal-glass .data-table tbody tr:hover td { background: rgba(38, 121, 219, .075); }
+.apple-crystal-glass .data-table .row-title,
+.apple-crystal-glass .preview-table .row-title { color: var(--acg-blue); }
+.apple-crystal-glass .data-table .row-sub,
+.apple-crystal-glass .preview-table .row-sub { color: var(--acg-slate); }
+.apple-crystal-glass .table-footer { color: var(--acg-slate); border-top-color: rgba(38, 63, 115, .10); }
+.apple-crystal-glass .data-table .actions .icon-button { background: rgba(255, 255, 255, .46); }
+@media(max-width:767px) {
+  .apple-crystal-glass .table-wrap { padding: 0; background: transparent; border: 0; box-shadow: none; }
+  .apple-crystal-glass .data-table tr,
+  .apple-crystal-glass .preview-table tr {
+    background: linear-gradient(135deg, rgba(255, 255, 255, .72), rgba(201, 221, 247, .34));
+    border: 1px solid var(--acg-border);
+    box-shadow: var(--acg-shadow-sm);
+  }
+  .apple-crystal-glass .data-table td,
+  .apple-crystal-glass .preview-table td { background: transparent; border-bottom-color: rgba(38, 63, 115, .08); }
+  .apple-crystal-glass .data-table td::before,
+  .apple-crystal-glass .preview-table td::before { color: var(--acg-slate); }
+}

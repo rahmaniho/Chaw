@@ -13,9 +13,19 @@
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./themes/apple-crystal-glass/index.css">
+  <script>
+    try {
+      if (localStorage.getItem('chaw_theme') === 'apple-crystal-glass') {
+        document.documentElement.classList.add('apple-crystal-glass');
+        document.documentElement.dataset.theme = 'apple-crystal-glass';
+        document.querySelector('meta[name="theme-color"]').content = '#DCE9FA';
+      }
+    } catch (_) { /* The theme engine applies the preference after startup. */ }
+  </script>
 </head>
 <body>
-  <div id="app"><div class="boot-screen"><div class="boot-brand"><div class="logo-mark">☕</div><strong>CHAW COFFEE</strong><p>در حال آماده‌سازی فروشگاه…</p></div></div></div>
+  <div id="app"><div class="boot-screen"><div class="boot-brand"><img class="logo-mark" src="./assets/favicon.svg" width="52" height="52" alt="CHAW COFFEE"><strong>CHAW COFFEE</strong><p>در حال آماده‌سازی فروشگاه…</p></div></div></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
   <div id="modal-root"></div>
   <script type="module" src="./app.js"></script>

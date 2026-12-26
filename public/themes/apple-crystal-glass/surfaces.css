@@ -1,0 +1,82 @@
+/* Shared frosted surfaces, crystal edges and soft spatial depth. */
+.apple-crystal-glass .card,
+.apple-crystal-glass .stat-card,
+.apple-crystal-glass .report-card,
+.apple-crystal-glass .detail-item,
+.apple-crystal-glass .invoice-preview,
+.apple-crystal-glass .public-invoice,
+.apple-crystal-glass .product-picker,
+.apple-crystal-glass .invoice-item-row,
+.apple-crystal-glass .quick-action,
+.apple-crystal-glass .search-result,
+.apple-crystal-glass .login-form-wrap {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .72), rgba(248, 251, 255, .42)), var(--acg-surface);
+  border: 1px solid var(--acg-border);
+  border-radius: var(--acg-radius);
+  box-shadow: var(--acg-shadow);
+  backdrop-filter: blur(var(--acg-blur)) saturate(135%);
+  -webkit-backdrop-filter: blur(var(--acg-blur)) saturate(135%);
+}
+.apple-crystal-glass .card::before,
+.apple-crystal-glass .stat-card::before,
+.apple-crystal-glass .report-card::before,
+.apple-crystal-glass .detail-item::before,
+.apple-crystal-glass .invoice-preview::before,
+.apple-crystal-glass .public-invoice::before,
+.apple-crystal-glass .product-picker::before,
+.apple-crystal-glass .invoice-item-row::before,
+.apple-crystal-glass .quick-action::before,
+.apple-crystal-glass .search-result::before,
+.apple-crystal-glass .login-form-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .34), transparent 42%, rgba(154, 131, 237, .05));
+}
+.apple-crystal-glass .card > *,
+.apple-crystal-glass .stat-card > *,
+.apple-crystal-glass .report-card > *,
+.apple-crystal-glass .detail-item > *,
+.apple-crystal-glass .quick-action > *,
+.apple-crystal-glass .search-result > * { position: relative; z-index: 1; }
+.apple-crystal-glass .card { padding: clamp(16px, 2.4vw, 23px); }
+.apple-crystal-glass .card-header { border-bottom: 1px solid rgba(38, 63, 115, .07); padding-bottom: 12px; }
+.apple-crystal-glass .card-header h2,
+.apple-crystal-glass .card-header h3 { color: var(--acg-deep); }
+.apple-crystal-glass .card-header p { color: var(--acg-slate); }
+.apple-crystal-glass .page-header h1 { color: var(--acg-deep); text-shadow: 0 1px 0 rgba(255, 255, 255, .7); }
+.apple-crystal-glass .page-header p { color: var(--acg-slate); }
+.apple-crystal-glass .invoice-summary {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .86), rgba(201, 221, 247, .52));
+  box-shadow: var(--acg-shadow-float);
+}
+.apple-crystal-glass .invoice-item-row {
+  background: linear-gradient(135deg, rgba(248, 251, 255, .68), rgba(201, 221, 247, .36));
+  box-shadow: var(--acg-shadow-inset), var(--acg-shadow-sm);
+  border-color: rgba(255, 255, 255, .9);
+}
+.apple-crystal-glass .preview-customer,
+.apple-crystal-glass .public-meta > div,
+.apple-crystal-glass .demo-credentials {
+  background: rgba(201, 221, 247, .34);
+  border: 1px solid rgba(255, 255, 255, .68);
+  box-shadow: var(--acg-shadow-inset);
+}
+.apple-crystal-glass .invoice-preview,
+.apple-crystal-glass .public-invoice { overflow: hidden; }
+.apple-crystal-glass .invoice-preview-head,
+.apple-crystal-glass .public-invoice-head {
+  background: linear-gradient(120deg, var(--acg-deep), #365A96 58%, var(--acg-violet));
+  color: #fff;
+  border-bottom: 1px solid rgba(255, 255, 255, .35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.apple-crystal-glass .invoice-preview-head span,
+.apple-crystal-glass .public-invoice-head p { color: var(--acg-cream); }
+.apple-crystal-glass .summary-line.total { border-top-color: rgba(38, 63, 115, .16); color: var(--acg-deep); }
+.apple-crystal-glass .summary-line.total strong { color: var(--acg-deep); text-shadow: 0 1px 0 #fff; }

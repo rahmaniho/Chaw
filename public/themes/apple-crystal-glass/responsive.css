@@ -1,0 +1,59 @@
+/* Theme-specific responsive refinements; base touch targets remain intact. */
+@media(min-width:1024px) {
+  .apple-crystal-glass .page { padding-top: 24px; }
+  .apple-crystal-glass .app-shell.sidebar-collapsed .sidebar { margin: 14px; padding-left: 8px; padding-right: 8px; }
+  .apple-crystal-glass .app-shell.sidebar-collapsed .side-link.active { box-shadow: 0 7px 18px rgba(47, 75, 125, .12), inset 0 -3px 0 var(--acg-blue); }
+}
+@media(max-width:1023px) {
+  .apple-crystal-glass .topbar { top: 8px; margin: 8px 8px 0; padding: 8px 10px; border-radius: 19px; }
+  .apple-crystal-glass .page { padding-top: 16px; }
+}
+@media(max-width:767px) {
+  .apple-crystal-glass .card,
+  .apple-crystal-glass .stat-card,
+  .apple-crystal-glass .report-card,
+  .apple-crystal-glass .detail-item { border-radius: 18px; }
+  .apple-crystal-glass .stats-grid { gap: 10px; }
+  .apple-crystal-glass .stat-card { min-height: 118px; padding: 14px; }
+  .apple-crystal-glass .dashboard-hero { border-radius: 20px; }
+  .apple-crystal-glass .mobile-bottom-nav { left: 8px; right: 8px; bottom: 8px; }
+  .apple-crystal-glass .page { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+  .apple-crystal-glass .login-form-wrap { padding: 20px; }
+}
+@media(max-width:480px) {
+  .apple-crystal-glass { --acg-blur: 12px; }
+  .apple-crystal-glass .topbar { margin-left: 6px; margin-right: 6px; }
+  .apple-crystal-glass .page { padding-left: 10px; padding-right: 10px; }
+  .apple-crystal-glass .card { padding: 14px; }
+  .apple-crystal-glass .stat-value { font-size: 17px; }
+  .apple-crystal-glass .modal { border-radius: 22px; }
+}
+@media(max-width:359px) {
+  .apple-crystal-glass .stats-grid { grid-template-columns: minmax(0, 1fr); }
+  .apple-crystal-glass .topbar-actions .topbar-reports { display: none; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .apple-crystal-glass { --acg-blur: 8px; }
+  .apple-crystal-glass *,
+  .apple-crystal-glass *::before,
+  .apple-crystal-glass *::after { animation: none !important; transition: none !important; }
+  .apple-crystal-glass .button:hover,
+  .apple-crystal-glass .quick-action:hover,
+  .apple-crystal-glass .side-link:hover { transform: none !important; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .apple-crystal-glass .card,
+  .apple-crystal-glass .stat-card,
+  .apple-crystal-glass .report-card,
+  .apple-crystal-glass .detail-item,
+  .apple-crystal-glass .invoice-preview,
+  .apple-crystal-glass .public-invoice,
+  .apple-crystal-glass .product-picker,
+  .apple-crystal-glass .invoice-item-row,
+  .apple-crystal-glass .quick-action,
+  .apple-crystal-glass .search-result,
+  .apple-crystal-glass .sidebar,
+  .apple-crystal-glass .topbar,
+  .apple-crystal-glass .mobile-drawer,
+  .apple-crystal-glass .modal { background: rgba(248, 251, 255, .96); }
+}

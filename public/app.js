@@ -3,7 +3,9 @@ import {
   openModal, enhanceResponsiveTables, enhanceAccessibility, setScrollLock
 } from './js/core.js';
 import { renderPage, renderPublicShare } from './js/pages.js';
+import { applyTheme, getTheme, resolveTheme } from './js/theme.js';
 
+applyTheme(getTheme());
 const app = $('#app');
 const navItems = [
   ['dashboard', 'داشبورد', 'dashboard', 'اصلی'],
@@ -140,7 +142,10 @@ function updateNavigation() {
 
 async function loadSession() {
   if (!state.user) state.user = (await api('/api/auth/me')).user;
-  if (!state.meta) state.meta = await api('/api/meta');
+  if (!state.meta) {
+    state.meta = await api('/api/meta');
+    applyTheme(resolveTheme(state.meta.settings?.theme));
+  }
 }
 
 function enhancePage(page) {
