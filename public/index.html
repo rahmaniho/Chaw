@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2b1a12">
+  <meta name="theme-color" content="#DCE9FA">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,11 +17,12 @@
   <link rel="stylesheet" href="./invoice-document.css">
   <script>
     try {
-      if (localStorage.getItem('chaw_theme') === 'apple-crystal-glass') {
-        document.documentElement.classList.add('apple-crystal-glass');
-        document.documentElement.dataset.theme = 'apple-crystal-glass';
-        document.querySelector('meta[name="theme-color"]').content = '#DCE9FA';
-      }
+      const theme = localStorage.getItem('chaw_theme') === 'espresso' ? 'espresso' : 'apple-crystal-glass';
+      const crystal = theme === 'apple-crystal-glass';
+      document.documentElement.classList.toggle('apple-crystal-glass', crystal);
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.themeAppearance = 'light';
+      document.querySelector('meta[name="theme-color"]').content = crystal ? '#DCE9FA' : '#2b1a12';
     } catch (_) { /* The theme engine applies the preference after startup. */ }
   </script>
 </head>

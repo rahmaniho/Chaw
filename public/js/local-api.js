@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = {
   store_address: 'تهران، ایران', store_header: 'ساده، سریع و دقیق.', currency: 'TOMAN', invoice_prefix: 'CHAW',
   invoice_page_size: 'A4', invoice_orientation: 'landscape',
   allow_negative_stock: false, low_stock_alerts: true, sms_provider: 'none', sms_webhook_url: '', sms_api_key: '',
-  sms_template: 'فاکتور {invoice_number} — مبلغ نهایی: {total} {currency} — مانده: {balance} {currency} — {pdf_url}', theme: 'espresso'
+  sms_template: 'فاکتور {invoice_number} — مبلغ نهایی: {total} {currency} — مانده: {balance} {currency} — {pdf_url}', theme: 'apple-crystal-glass'
 };
 function initialDatabase() {
   return {

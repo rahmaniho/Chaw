@@ -1,4 +1,4 @@
-const CACHE = 'chaw-coffee-v9';
+const CACHE = 'chaw-coffee-v10';
 const BASE = new URL('./', self.registration.scope);
 const asset = path => new URL(path, BASE).href;
 const SHELL = [

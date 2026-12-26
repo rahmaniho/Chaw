@@ -1,10 +1,10 @@
 // Independent, dependency-free theme engine. It only reads/writes appearance preferences;
 // application data, the local database, and all other LocalStorage keys are preserved.
 export const THEME_ID = 'apple-crystal-glass';
-export const DEFAULT_THEME = 'espresso';
+export const DEFAULT_THEME = 'apple-crystal-glass';
 export const THEME_STORAGE_KEY = 'chaw_theme';
 export const THEME_DEFINITIONS = Object.freeze({
-  [DEFAULT_THEME]: Object.freeze({ id: DEFAULT_THEME, name: 'Espresso and Cream', persianName: 'اسپرسو و کرم', category: 'Classic', appearance: 'Light' }),
+  espresso: Object.freeze({ id: 'espresso', name: 'Espresso and Cream', persianName: 'اسپرسو و کرم', category: 'Classic', appearance: 'Light' }),
   [THEME_ID]: Object.freeze({ id: THEME_ID, name: 'Apple Crystal Glass', persianName: 'شیشه‌ای کریستالی سه‌بعدی', category: 'Premium / Glass', appearance: 'Light' })
 });
 const validThemes = new Set(Object.keys(THEME_DEFINITIONS));
