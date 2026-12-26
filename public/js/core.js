@@ -1,6 +1,19 @@
 import { icon, logoMark } from './icons.js';
+import { encodeShare } from './share-codec.js';
 
 export { icon, logoMark };
+export const isLocalMode = window.CHAW_LOCAL_MODE === true || location.hostname.endsWith('.github.io') || location.protocol === 'file:' || new URLSearchParams(location.search).has('local');
+export function basePath() {
+  const path = location.pathname;
+  if (path.endsWith('/index.html')) return path.slice(0, -'index.html'.length);
+  if (path.endsWith('/')) return path;
+  return path.slice(0, path.lastIndexOf('/') + 1) || '/';
+}
+export function shareUrl(invoice) {
+  if (!isLocalMode) return `${location.origin}/share/${invoice.share_token}`;
+  const localQuery = new URLSearchParams(location.search).has('local') ? '?local=1' : '';
+  return `${location.origin}${basePath()}${localQuery}#/share/${encodeShare({ invoice, settings: invoice.store_settings || {} })}`;
+}
 export const state = { token: localStorage.getItem('chaw_token') || '', user: null, meta: null };
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -18,6 +31,10 @@ export function formatDate(value) {
 export function todayJalali() { return state.meta?.today_jalali || new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
 export function setToken(token) { state.token = token || ''; if (token) localStorage.setItem('chaw_token', token); else localStorage.removeItem('chaw_token'); }
 export async function api(path, options = {}) {
+  if (isLocalMode && path.startsWith('/api/')) {
+    const { localRequest } = await import('./local-api.js');
+    return localRequest(path, options);
+  }
   const headers = { ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
   let body = options.body;
@@ -35,6 +52,10 @@ export async function api(path, options = {}) {
   return data;
 }
 export async function apiBlob(path) {
+  if (isLocalMode && path.startsWith('/api/')) {
+    const { localBlob } = await import('./local-api.js');
+    return localBlob(path);
+  }
   const response = await fetch(path, { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} });
   if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'دریافت فایل ناموفق بود.'); }
   return response.blob();

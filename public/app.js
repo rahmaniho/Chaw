@@ -1,4 +1,4 @@
-import { state, $, $$, api, setToken, escapeHtml, toast, icon, logoMark, loadingState, errorState } from './js/core.js';
+import { state, $, $$, api, setToken, escapeHtml, toast, icon, logoMark, loadingState, errorState, isLocalMode } from './js/core.js';
 import { renderPage, renderPublicShare } from './js/pages.js';
 
 const app = $('#app');
@@ -10,13 +10,19 @@ const navItems = [
 const mobileItems = [navItems[0], navItems[1], navItems[2], navItems[3], navItems[5]];
 let deferredInstallPrompt = null;
 
+function publicToken() {
+  const hash = location.hash.match(/^#\/share\/([^?]+)/);
+  const path = location.pathname.match(/\/share\/([^/?]+)/);
+  return hash?.[1] || path?.[1] || null;
+}
+
 function currentSection() {
   const path = location.hash.replace(/^#\/?/, '').split('?')[0]; const part = path.split('/')[0] || 'dashboard';
   if (part === 'invoice' || part === 'invoices') return 'invoices'; if (part === 'customer') return 'customers'; return part;
 }
 function shell() {
   if ($('#page')) return;
-  app.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="sidebar-brand" href="#/dashboard">${logoMark(43)}<div><strong>CHAW COFFEE</strong><span>حسابداری فروش قهوه</span></div></a><div class="side-caption">منوی اصلی</div><nav class="side-nav">${navItems.map(([route, label, iconName]) => `<a class="side-link" data-route="${route}" href="#/${route}">${icon(iconName, 19)}<span>${label}</span></a>`).join('')}</nav><div class="sidebar-bottom"><div class="install-card"><strong>CHAW را روی گوشی نصب کنید</strong><p>تجربه سریع‌تر و استفاده آفلاین از پوسته app</p><button class="button gold small" id="install-app">${icon('download', 14)} نصب اپلیکیشن</button></div><div class="user-card"><span class="avatar">${escapeHtml((state.user?.name || 'م')[0])}</span><div><strong>${escapeHtml(state.user?.name || 'مدیر فروشگاه')}</strong><small>${escapeHtml(state.user?.username || 'admin')}</small></div><button class="icon-button" id="logout" title="خروج">${icon('logout', 17)}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-title"><button class="icon-button mobile-menu" id="mobile-menu">${icon('menu', 20)}</button><div><strong id="topbar-section">داشبورد</strong><small>CHAW COFFEE · Simple. Fast. Accurate.</small></div></div><div class="topbar-actions"><a class="button secondary" href="#/reports">${icon('reports', 17)}<span>گزارش‌ها</span></a><a class="button primary" href="#/invoice/new">${icon('plus', 17)}<span>فاکتور جدید</span></a></div></header><div id="page" class="page"></div></main></div><nav class="mobile-bottom-nav">${mobileItems.map(([route, label, iconName]) => `<a class="mobile-nav-link" data-route="${route}" href="#/${route}">${icon(iconName, 20)}<span>${label === 'دریافت و پرداخت' ? 'تراکنش' : label}</span></a>`).join('')}</nav>`;
+  app.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="sidebar-brand" href="#/dashboard">${logoMark(43)}<div><strong>CHAW COFFEE</strong><span>حسابداری فروش قهوه</span></div></a><div class="side-caption">منوی اصلی</div><nav class="side-nav">${navItems.map(([route, label, iconName]) => `<a class="side-link" data-route="${route}" href="#/${route}">${icon(iconName, 19)}<span>${label}</span></a>`).join('')}</nav><div class="sidebar-bottom"><div class="install-card"><strong>CHAW را روی گوشی نصب کنید</strong><p>تجربه سریع‌تر و استفاده آفلاین از پوسته app</p><button class="button gold small" id="install-app">${icon('download', 14)} نصب اپلیکیشن</button></div><div class="user-card"><span class="avatar">${escapeHtml((state.user?.name || 'م')[0])}</span><div><strong>${escapeHtml(state.user?.name || 'مدیر فروشگاه')}</strong><small>${escapeHtml(state.user?.username || 'admin')}</small></div><button class="icon-button" id="logout" title="خروج">${icon('logout', 17)}</button></div></div></aside><main class="main">${isLocalMode ? '<div class="local-mode-banner">حالت بدون بک‌اند: داده‌ها فقط در این مرورگر ذخیره می‌شوند و از بخش تنظیمات می‌توانید پشتیبان بگیرید.</div>' : ''}<header class="topbar"><div class="topbar-title"><button class="icon-button mobile-menu" id="mobile-menu">${icon('menu', 20)}</button><div><strong id="topbar-section">داشبورد</strong><small>CHAW COFFEE · Simple. Fast. Accurate.</small></div></div><div class="topbar-actions"><a class="button secondary" href="#/reports">${icon('reports', 17)}<span>گزارش‌ها</span></a><a class="button primary" href="#/invoice/new">${icon('plus', 17)}<span>فاکتور جدید</span></a></div></header><div id="page" class="page"></div></main></div><nav class="mobile-bottom-nav">${mobileItems.map(([route, label, iconName]) => `<a class="mobile-nav-link" data-route="${route}" href="#/${route}">${icon(iconName, 20)}<span>${label === 'دریافت و پرداخت' ? 'تراکنش' : label}</span></a>`).join('')}</nav>`;
   $('#logout').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (_) {} setToken(''); state.user = null; renderLogin(); };
   $('#install-app').onclick = async () => { if (deferredInstallPrompt) { deferredInstallPrompt.prompt(); const choice = await deferredInstallPrompt.userChoice; deferredInstallPrompt = null; if (choice.outcome === 'accepted') toast('CHAW در حال نصب است.'); } else toast('برای نصب از منوی مرورگر گزینه Add to Home Screen یا Install app را انتخاب کنید.', 'info'); };
   $('#mobile-menu').onclick = () => toast('از نوار پایین برای جابه‌جایی بین بخش‌ها استفاده کنید.', 'info');
@@ -31,7 +37,8 @@ async function loadSession() {
   if (!state.meta) state.meta = await api('/api/meta');
 }
 async function renderRoute() {
-  if (location.pathname.startsWith('/share/')) { const token = location.pathname.split('/share/')[1]; try { await renderPublicShare(token, app); } catch (error) { app.innerHTML = errorState(error); } return; }
+  const token = publicToken();
+  if (token) { try { await renderPublicShare(token, app); } catch (error) { app.innerHTML = errorState(error); } return; }
   if (!state.token) { renderLogin(); return; }
   try {
     await loadSession(); shell(); updateNavigation();
@@ -51,10 +58,10 @@ window.addEventListener('hashchange', renderRoute);
 window.addEventListener('chaw:refresh', renderRoute);
 window.addEventListener('chaw:auth-required', () => { state.user = null; state.meta = null; renderLogin(); });
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); deferredInstallPrompt = event; });
-window.addEventListener('load', () => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+window.addEventListener('load', () => { if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('sw.js', document.baseURI), { scope: new URL('./', document.baseURI).pathname }).catch(() => {}); });
 
 (async function init() {
-  if (location.pathname.startsWith('/share/')) { await renderRoute(); return; }
+  if (publicToken()) { await renderRoute(); return; }
   if (state.token) { try { await loadSession(); } catch (_) { setToken(''); } }
   if (!state.token) renderLogin(); else await renderRoute();
 })();
