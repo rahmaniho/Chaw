@@ -195,7 +195,7 @@ const defaultSettings = {
   store_title: 'حسابداری فروش قهوه',
   store_phone: '021-00000000',
   store_address: 'تهران، ایران',
-  store_header: 'Simple. Fast. Accurate.',
+  store_header: 'ساده، سریع و دقیق.',
   currency: 'TOMAN',
   invoice_prefix: 'CHAW',
   invoice_page_size: 'A4',
@@ -205,7 +205,7 @@ const defaultSettings = {
   sms_provider: 'none',
   sms_webhook_url: '',
   sms_api_key: '',
-  sms_template: 'CHAW COFFEE\nفاکتور {invoice_number}\nمبلغ نهایی: {total} تومان\nپرداخت‌شده: {paid} تومان\nمانده حساب: {balance} تومان\nدریافت PDF: {pdf_url}',
+  sms_template: 'CHAW COFFEE\nفاکتور {invoice_number}\nمبلغ نهایی: {total} {currency}\nپرداخت‌شده: {paid} {currency}\nمانده حساب: {balance} {currency}\nدریافت PDF: {pdf_url}',
   theme: 'espresso'
 };
 const settingInsert = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');

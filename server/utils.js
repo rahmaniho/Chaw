@@ -18,6 +18,9 @@ function toQuantity(value) {
   if (!Number.isFinite(number)) throw new Error('مقدار وارد شده معتبر نیست.');
   return number;
 }
+function currencyLabel(settings = {}) {
+  return String(settings?.currency || 'TOMAN').toUpperCase() === 'RIAL' ? 'ریال' : 'تومان';
+}
 function isValidGregorianDate(year, month, day) {
   if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || year < 1 || month < 1 || month > 12 || day < 1) return false;
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -120,7 +123,7 @@ function httpError(status, message) {
 }
 
 module.exports = {
-  latinDigits, toInteger, toQuantity, normalizeDate, todayISO, todayJalali, persianDate,
+  latinDigits, toInteger, toQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate,
   convertQuantity, priceForUnit, getProduct, getCustomer, customerBalance, invoiceFinancials,
   invoiceItems, invoiceWithItems, nextInvoiceNumber, requireFields, asyncRoute, httpError
 };

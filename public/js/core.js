@@ -22,7 +22,12 @@ export function escapeHtml(value) {
 }
 export function faDigits(value) { return String(value ?? '').replace(/\d/g, digit => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]); }
 export function formatNumber(value) { return Number(value || 0).toLocaleString('fa-IR'); }
-export function money(value) { return `${formatNumber(value)} تومان`; }
+export function currencyCode(settings) {
+  const value = typeof settings === 'string' ? settings : settings && typeof settings === 'object' ? settings.currency : state.meta?.settings?.currency;
+  return String(value || 'TOMAN').toUpperCase() === 'RIAL' ? 'RIAL' : 'TOMAN';
+}
+export function currencyLabel(settings) { return currencyCode(settings) === 'RIAL' ? 'ریال' : 'تومان'; }
+export function money(value, settings) { return `${formatNumber(value)} ${currencyLabel(settings)}`; }
 export function formatDate(value) {
   if (!value) return '—';
   try {

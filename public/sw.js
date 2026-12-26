@@ -1,4 +1,4 @@
-const CACHE = 'chaw-coffee-v8';
+const CACHE = 'chaw-coffee-v9';
 const BASE = new URL('./', self.registration.scope);
 const asset = path => new URL(path, BASE).href;
 const SHELL = [
@@ -10,7 +10,7 @@ const SHELL = [
   'themes/apple-crystal-glass/modals.css', 'themes/apple-crystal-glass/responsive.css', 'themes/apple-crystal-glass/print.css',
   'themes/apple-crystal-glass/theme.json',
   'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'vendor/arabic-reshaper.js', 'vendor/bidi.min.js', 'vendor/jalaali.min.js',
-  'assets/favicon.svg', 'assets/icon-192.png', 'assets/icon-512.png',
+  'assets/favicon.svg', 'assets/app-icon.png', 'assets/brand-logo.png', 'assets/invoice-logo.png', 'assets/icon-192.png', 'assets/icon-512.png',
   'fonts/Vazirmatn-Regular.woff2', 'fonts/Vazirmatn-SemiBold.woff2', 'fonts/Vazirmatn-Bold.woff2',
   // local-pdf.js fetches these TTF files when it generates an offline PDF.
   'fonts/Vazirmatn-Regular.ttf', 'fonts/Vazirmatn-Bold.ttf'

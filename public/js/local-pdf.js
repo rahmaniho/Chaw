@@ -2,6 +2,8 @@ import { ensureJalaali, persianDate } from './date-utils.js';
 
 let FONT_REGULAR;
 let FONT_BOLD;
+let APP_ICON_PNG;
+let INVOICE_LOGO_PNG;
 let COLORS;
 let fontPromise;
 let vendorPromise;
@@ -29,12 +31,21 @@ async function ensurePdfVendor() {
   })().catch(error => { vendorPromise = null; throw error; });
   return vendorPromise;
 }
+async function fetchBytes(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`بارگذاری ${url} ناموفق بود.`);
+  return new Uint8Array(await response.arrayBuffer());
+}
 async function ensureFonts() {
   if (!fontPromise) {
     fontPromise = Promise.all([
-      fetch(new URL('../fonts/Vazirmatn-Regular.ttf', import.meta.url)).then(response => response.arrayBuffer()),
-      fetch(new URL('../fonts/Vazirmatn-Bold.ttf', import.meta.url)).then(response => response.arrayBuffer())
-    ]).then(([regular, bold]) => { FONT_REGULAR = new Uint8Array(regular); FONT_BOLD = new Uint8Array(bold); });
+      fetchBytes(new URL('../fonts/Vazirmatn-Regular.ttf', import.meta.url)),
+      fetchBytes(new URL('../fonts/Vazirmatn-Bold.ttf', import.meta.url)),
+      fetchBytes(new URL('../assets/app-icon.png', import.meta.url)),
+      fetchBytes(new URL('../assets/invoice-logo.png', import.meta.url))
+    ]).then(([regular, bold, appIcon, invoiceLogo]) => {
+      FONT_REGULAR = regular; FONT_BOLD = bold; APP_ICON_PNG = appIcon; INVOICE_LOGO_PNG = invoiceLogo;
+    });
   }
   return fontPromise;
 }
@@ -42,7 +53,8 @@ async function ensureFonts() {
 const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
 function faDigits(value) { return String(value ?? '').replace(/\d/g, d => persianDigits[Number(d)]); }
 function number(value) { return faDigits(Number(value || 0).toLocaleString('en-US')); }
-function money(value) { return `${number(value)} تومان`; }
+function currencyLabel(settings = {}) { return String(settings?.currency || 'TOMAN').toUpperCase() === 'RIAL' ? 'ریال' : 'تومان'; }
+function money(value, settings = {}) { return `${number(value)} ${currencyLabel(settings)}`; }
 function shapeText(value) { return globalThis.ArabicReshaper.convertArabic(String(value ?? '')); }
 function visualText(value) {
   const bidi = globalThis.bidi_js();
@@ -76,8 +88,10 @@ async function makeDocument(title) {
   doc.setCreator('CHAW COFFEE accounting');
   const regular = await doc.embedFont(FONT_REGULAR, { subset: true });
   const bold = await doc.embedFont(FONT_BOLD, { subset: true });
+  const logoImage = await doc.embedPng(APP_ICON_PNG);
+  const invoiceLogoImage = await doc.embedPng(INVOICE_LOGO_PNG);
   installDirection(regular); installDirection(bold);
-  return { doc, regular, bold };
+  return { doc, regular, bold, logoImage, invoiceLogoImage };
 }
 // pdf-lib delegates shaping to fontkit. Fontkit accepts an explicit direction,
 // but pdf-lib does not expose it; this small synchronous wrapper lets each
@@ -143,17 +157,18 @@ function logo(page, x, y, scale = 1) {
   page.drawLine({ start: { x: x - 5 * scale, y: y + 9 * scale }, end: { x: x - 8 * scale, y: y + 16 * scale }, thickness: 1.4 * scale, color: COLORS.cream });
   page.drawLine({ start: { x: x + 3 * scale, y: y + 9 * scale }, end: { x: x + 1 * scale, y: y + 17 * scale }, thickness: 1.4 * scale, color: COLORS.cream });
 }
-function header(page, regular, bold, settings, invoice, subtitle = 'فاکتور فروش') {
+function header(page, regular, bold, settings, invoice, subtitle = 'فاکتور فروش', logoImage = null) {
   const widthPage = page.getWidth(); const right = widthPage - 42;
   rect(page, 0, page.getHeight() - 116, widthPage, 116, COLORS.espresso);
   rect(page, 0, page.getHeight() - 120, widthPage, 4, COLORS.gold);
-  logo(page, 66, page.getHeight() - 58, 1.05);
+  if (logoImage) page.drawImage(logoImage, { x: 42, y: page.getHeight() - 96, width: 50, height: 50 });
+  else logo(page, 66, page.getHeight() - 58, 1.05);
   draw(page, bold, settings.store_name || 'CHAW COFFEE', right, page.getHeight() - 48, { size: 23, color: COLORS.paper, align: 'right', direction: 'ltr' });
   draw(page, regular, settings.store_title || 'حسابداری فروش قهوه', right, page.getHeight() - 70, { size: 11, color: COLORS.cream, align: 'right' });
   draw(page, regular, subtitle, 150, page.getHeight() - 45, { size: 13, color: COLORS.gold });
   draw(page, regular, faDigits(settings.store_phone || ''), 150, page.getHeight() - 65, { size: 9, color: COLORS.cream });
   draw(page, regular, settings.store_address || '', 150, page.getHeight() - 84, { size: 8.5, color: COLORS.cream });
-  draw(page, regular, settings.store_header || 'Simple. Fast. Accurate.', right, page.getHeight() - 98, { size: 9, color: COLORS.gold, align: 'right', direction: 'ltr' });
+  draw(page, regular, settings.store_header || 'ساده، سریع و دقیق.', right, page.getHeight() - 98, { size: 9, color: COLORS.gold, align: 'right' });
 }
 function borderRect(page, x, y, w, h, fill = COLORS.paper, stroke = COLORS.formalLine, thickness = 0.55) {
   page.drawRectangle({ x, y, width: w, height: h, color: fill, borderColor: stroke, borderWidth: thickness });
@@ -167,15 +182,18 @@ function fitText(font, text, size, maxWidth) {
 function unitName(unit) {
   return ({ kg: 'کیلوگرم', g: 'گرم', package: 'بسته', count: 'عدد' })[unit] || unit || '—';
 }
-function formalHeader(page, regular, bold, settings, invoice, subtitle) {
+function formalHeader(page, regular, bold, settings, invoice, subtitle, invoiceLogoImage = null) {
   const w = page.getWidth(); const h = page.getHeight(); const left = 28; const right = w - 28;
+  if (invoiceLogoImage) page.drawImage(invoiceLogoImage, { x: left, y: h - 52, width: 42, height: 40 });
+  const metaLeft = left + (invoiceLogoImage ? 52 : 0);
   draw(page, bold, fitText(bold, settings.store_name || 'CHAW COFFEE', 16, 220), right, h - 29, { size: 16, align: 'right' });
   draw(page, regular, fitText(regular, settings.store_title || 'حسابداری فروش قهوه', 9, 220), right, h - 45, { size: 9, color: COLORS.formalMuted, align: 'right' });
   draw(page, bold, fitText(bold, subtitle, 18, 190), w / 2, h - 29, { size: 18, align: 'center' });
   draw(page, regular, invoice.status === 'void' ? 'سند ابطال‌شده' : 'سند فروش', w / 2, h - 45, { size: 9, color: COLORS.formalMuted, align: 'center' });
-  draw(page, regular, fitText(regular, `شماره فاکتور: ${invoice.invoice_number}`, 9, 220), left, h - 29, { size: 9 });
-  draw(page, regular, `تاریخ شمسی: ${faDigits(persianDate(invoice.invoice_date))}`, left, h - 45, { size: 9, color: COLORS.formalMuted });
-  line(page, left, h - 57, right, h - 57, COLORS.formalLine, 0.7);
+  draw(page, regular, fitText(regular, `شماره فاکتور: ${invoice.invoice_number}`, 9, 220), metaLeft, h - 29, { size: 9 });
+  draw(page, regular, `تاریخ شمسی: ${faDigits(persianDate(invoice.invoice_date))}`, metaLeft, h - 45, { size: 9, color: COLORS.formalMuted });
+  draw(page, regular, fitText(regular, settings.store_header || 'ساده، سریع و دقیق.', 7.5, 300), w / 2, h - 59, { size: 7.5, color: COLORS.formalMuted, align: 'center' });
+  line(page, left, h - 66, right, h - 66, COLORS.formalLine, 0.7);
 }
 function formalParties(page, regular, bold, invoice, settings) {
   const w = page.getWidth(); const h = page.getHeight(); const left = 28; const right = w - 28; const tableWidth = right - left;
@@ -210,7 +228,7 @@ function itemsTable(page, regular, bold, invoice, startY, rowOffset = 0, options
     { key: 'row', label: 'ردیف', align: 'center' }, { key: 'name', label: 'نام کالا یا خدمات', align: 'right' },
     { key: 'quantity', label: 'تعداد', align: 'center' }, { key: 'unit', label: 'واحد', align: 'center' },
     { key: 'price', label: 'قیمت واحد', align: 'right' }, { key: 'discount', label: 'تخفیف', align: 'right' },
-    { key: 'total', label: 'جمع ردیف (تومان)', align: 'right' }
+    { key: 'total', label: `جمع ردیف (${currencyLabel(options.settings)})`, align: 'right' }
   ];
   let used = 0;
   const positioned = columns.map((column, index) => {
@@ -251,7 +269,7 @@ function itemsTable(page, regular, bold, invoice, startY, rowOffset = 0, options
   }
   return cursorY;
 }
-function totalsBox(page, regular, bold, invoice, y) {
+function totalsBox(page, regular, bold, invoice, y, settings = {}) {
   const left = 28; const right = page.getWidth() - 28; const contentWidth = right - left; const height = 112;
   const totalsWidth = contentWidth * 0.32; const signatureWidth = (contentWidth - totalsWidth) / 2;
   const totalsLeft = left; const buyerLeft = left + totalsWidth; const sellerLeft = left + totalsWidth + signatureWidth;
@@ -263,9 +281,9 @@ function totalsBox(page, regular, bold, invoice, y) {
   line(page, sellerLeft, y - 27, sellerLeft + signatureWidth, y - 27, COLORS.formalLine, 0.45);
   line(page, buyerLeft, y - 27, buyerLeft + signatureWidth, y - 27, COLORS.formalLine, 0.45);
   const rows = [
-    ['جمع محصولات', number(invoice.subtotal)], ['تخفیف', number(invoice.discount)],
-    ['هزینه حمل', number(invoice.shipping)], ['مبلغ نهایی', number(invoice.total)],
-    ['پرداخت‌شده', number(invoice.paid)], ['مانده حساب', number(invoice.balance)]
+    ['جمع محصولات', money(invoice.subtotal, settings)], ['تخفیف', money(invoice.discount, settings)],
+    ['هزینه حمل', money(invoice.shipping, settings)], ['مبلغ نهایی', money(invoice.total, settings)],
+    ['پرداخت‌شده', money(invoice.paid, settings)], ['مانده حساب', money(invoice.balance, settings)]
   ];
   rows.forEach(([label, value], index) => {
     const rowY = y - 14 - index * 16;
@@ -292,7 +310,7 @@ function footer(page, regular, invoice, settings) {
   line(page, 42, y + 25, page.getWidth() - 42, y + 25, COLORS.line);
   if (invoice.notes) paragraph(page, regular, `توضیحات: ${invoice.notes}`, page.getWidth() - 42, y + 8, page.getWidth() - 84, { size: 9, color: COLORS.muted, lineHeight: 15 });
   draw(page, regular, settings.store_name || 'CHAW COFFEE', page.getWidth() / 2, 30, { size: 9, color: COLORS.gold, align: 'center' });
-  draw(page, regular, 'Simple. Fast. Accurate.', page.getWidth() / 2, 18, { size: 8, color: COLORS.muted, align: 'center' });
+  draw(page, regular, settings.store_header || 'ساده، سریع و دقیق.', page.getWidth() / 2, 18, { size: 8, color: COLORS.muted, align: 'center' });
 }
 
 function invoicePaperLayout(settings = {}) {
@@ -316,7 +334,7 @@ function invoiceItemChunks(items, layout) {
   return chunks;
 }
 async function generateInvoicePdf(invoice, settings = {}) {
-  const { doc, regular, bold } = await makeDocument(`فاکتور ${invoice.invoice_number}`);
+  const { doc, regular, bold, invoiceLogoImage } = await makeDocument(`فاکتور ${invoice.invoice_number}`);
   const allItems = invoice.items || [];
   const layout = invoicePaperLayout(settings);
   const chunks = invoiceItemChunks(allItems, layout);
@@ -329,16 +347,16 @@ async function generateInvoicePdf(invoice, settings = {}) {
     const subtitle = invoice.status === 'void' ? 'فاکتور ابطال‌شده' : invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : 'فاکتور فروش';
     let tableStart;
     if (pageIndex === 0) {
-      formalHeader(page, regular, bold, settings, invoice, subtitle);
+      formalHeader(page, regular, bold, settings, invoice, subtitle, invoiceLogoImage);
       tableStart = formalParties(page, regular, bold, invoice, settings);
     } else {
-      formalHeader(page, regular, bold, settings, invoice, `ادامه ${subtitle}`);
+      formalHeader(page, regular, bold, settings, invoice, `ادامه ${subtitle}`, invoiceLogoImage);
       tableStart = h - 72;
     }
     const isLast = pageIndex === chunks.length - 1;
-    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart, rowOffset, { showTotal: isLast, total: lineTotal });
+    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart, rowOffset, { showTotal: isLast, total: lineTotal, settings });
     rowOffset += items.length;
-    if (isLast) totalsBox(page, regular, bold, invoice, Math.max(74, tableEnd - 10));
+    if (isLast) totalsBox(page, regular, bold, invoice, Math.max(74, tableEnd - 10), settings);
     else draw(page, regular, 'ادامه ردیف‌های فاکتور در صفحه بعد', w - 28, 70, { size: 8, color: COLORS.formalMuted, align: 'right' });
     invoiceFooter(page, regular, invoice, settings, pageIndex + 1, chunks.length, isLast);
     const [outputWidth, outputHeight] = layout.output;
@@ -352,15 +370,15 @@ async function generateInvoicePdf(invoice, settings = {}) {
 }
 
 async function generateStatementPdf(customer, ledger, settings = {}) {
-  const { doc, regular, bold } = await makeDocument(`صورتحساب ${customer.name}`);
+  const { doc, regular, bold, logoImage } = await makeDocument(`صورتحساب ${customer.name}`);
   let page = doc.addPage([595.28, 841.89]);
-  header(page, regular, bold, settings, { invoice_number: `حساب ${customer.name}` }, 'صورتحساب مشتری');
+  header(page, regular, bold, settings, { invoice_number: `حساب ${customer.name}` }, 'صورتحساب مشتری', logoImage);
   const right = page.getWidth() - 42;
   draw(page, bold, customer.company || customer.name, right, page.getHeight() - 155, { size: 16, align: 'right' });
   const statementPhoneLabel = 'تلفن:';
   const statementPhoneWidth = draw(page, regular, statementPhoneLabel, right, page.getHeight() - 177, { size: 10, color: COLORS.muted, align: 'right' });
   draw(page, regular, customer.phone ? faDigits(customer.phone) : 'ثبت نشده', right - statementPhoneWidth - 6, page.getHeight() - 177, { size: 10, color: COLORS.muted, align: 'right' });
-  const balanceLabel = 'مانده بدهی (تومان):';
+  const balanceLabel = `مانده بدهی (${currencyLabel(settings)}):`;
   const balanceLabelWidth = draw(page, bold, balanceLabel, right, page.getHeight() - 207, { size: 13, color: (customer.balance || 0) > 0 ? COLORS.red : COLORS.green, align: 'right' });
   draw(page, bold, number(customer.balance || 0), right - balanceLabelWidth - 8, page.getHeight() - 207, { size: 13, color: (customer.balance || 0) > 0 ? COLORS.red : COLORS.green, align: 'right' });
   let y = page.getHeight() - 250;
@@ -388,9 +406,9 @@ async function generateStatementPdf(customer, ledger, settings = {}) {
 function indexOutOfPage(y) { return y < 100; }
 
 async function generateReportPdf(title, rows, settings = {}) {
-  const { doc, regular, bold } = await makeDocument(title);
+  const { doc, regular, bold, logoImage } = await makeDocument(title);
   const page = doc.addPage([595.28, 841.89]); const right = page.getWidth() - 42;
-  header(page, regular, bold, settings, { invoice_number: title }, 'گزارش مالی');
+  header(page, regular, bold, settings, { invoice_number: title }, title, logoImage);
   let y = page.getHeight() - 155;
   for (const row of rows) {
     if (y < 70) { /* reports are intentionally kept to one page for the v1 simple report */ }
@@ -402,4 +420,4 @@ async function generateReportPdf(title, rows, settings = {}) {
   return await doc.save();
 }
 
-export { generateInvoicePdf, generateStatementPdf, generateReportPdf, shapeText, faDigits, number, money, COLORS };
+export { generateInvoicePdf, generateStatementPdf, generateReportPdf, shapeText, faDigits, number, money, currencyLabel, COLORS };
