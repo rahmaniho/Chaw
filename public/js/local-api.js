@@ -12,6 +12,7 @@ const bool = value => value === true || value === '1' || value === 1;
 const DEFAULT_SETTINGS = {
   store_name: 'CHAW COFFEE', store_title: 'حسابداری فروش قهوه', store_phone: '021-00000000',
   store_address: 'تهران، ایران', store_header: 'Simple. Fast. Accurate.', currency: 'TOMAN', invoice_prefix: 'CHAW',
+  invoice_page_size: 'A4', invoice_orientation: 'landscape',
   allow_negative_stock: false, low_stock_alerts: true, sms_provider: 'none', sms_webhook_url: '', sms_api_key: '',
   sms_template: 'فاکتور {invoice_number} — مبلغ نهایی: {total} تومان — مانده: {balance} تومان — {pdf_url}', theme: 'espresso'
 };
@@ -489,7 +490,7 @@ async function route(method, parts, query, body) {
   if (first === 'reports' && second === 'financial') return reportFinancial(query.get('from'), query.get('to'));
   if (first === 'reports' && second === 'products') return reportProducts();
   if (first === 'settings' && method === 'GET') return cleanSettings();
-  if (first === 'settings' && method === 'PUT') { const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme']; transaction(() => { for (const key of allowed) if (body[key] !== undefined && !(key === 'sms_api_key' && body[key] === '' && settings().sms_api_key)) db.settings[key] = body[key]; audit('settings.update', 'settings', 'settings', { keys: Object.keys(body) }); }); return cleanSettings(); }
+  if (first === 'settings' && method === 'PUT') { const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'invoice_page_size', 'invoice_orientation', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme']; transaction(() => { for (const key of allowed) if (body[key] !== undefined && !(key === 'sms_api_key' && body[key] === '' && settings().sms_api_key)) db.settings[key] = body[key]; audit('settings.update', 'settings', 'settings', { keys: Object.keys(body) }); }); return cleanSettings(); }
   if (first === 'audit') return db.audit_logs.slice().sort((a, b) => b.id - a.id).slice(0, 300);
   if (first === 'backup' && method === 'GET') return backup();
   if (first === 'restore' && method === 'POST') return restore(body);

@@ -104,7 +104,11 @@ router.get('/public/invoices/:token', asyncH(async (req, res) => {
   const invoice = db.prepare('SELECT id FROM invoices WHERE share_token=?').get(req.params.token);
   if (!invoice) throw httpError(404, 'لینک فاکتور پیدا نشد.');
   const settings = getSettings();
-  res.json({ invoice: invoiceWithItems(invoice.id), settings: { store_name: settings.store_name, store_phone: settings.store_phone, store_address: settings.store_address, store_header: settings.store_header } });
+  res.json({ invoice: invoiceWithItems(invoice.id), settings: {
+    store_name: settings.store_name, store_title: settings.store_title, store_phone: settings.store_phone,
+    store_address: settings.store_address, store_header: settings.store_header,
+    invoice_page_size: settings.invoice_page_size || 'A4', invoice_orientation: settings.invoice_orientation || 'landscape'
+  } });
 }));
 router.get('/public/invoices/:token/pdf', asyncH(async (req, res) => {
   const row = db.prepare('SELECT id FROM invoices WHERE share_token=?').get(req.params.token);
@@ -492,7 +496,7 @@ function fa(value) { return pdf.faDigits(value); }
 // Settings, audit and backup
 router.get('/settings', (req, res) => res.json(cleanSettings(getSettings())));
 router.put('/settings', (req, res) => {
-  const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme'];
+  const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'invoice_page_size', 'invoice_orientation', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme'];
   for (const key of allowed) if (req.body[key] !== undefined) {
     if (key === 'sms_api_key' && req.body[key] === '' && getSettings().sms_api_key) continue;
     setSetting(key, req.body[key]);

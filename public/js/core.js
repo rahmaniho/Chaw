@@ -220,3 +220,143 @@ export function saleTypeLabel(type) { return type === 'wholesale' ? 'عمده' :
 export function paymentTypeLabel(type) { return ({ receipt: 'دریافت از مشتری', refund: 'بازپرداخت به مشتری', supplier: 'پرداخت به تأمین‌کننده', expense: 'هزینه جاری' })[type] || type; }
 export function methodLabel(method) { return ({ cash: 'نقدی', card: 'کارت‌خوان', transfer: 'انتقال بانکی' })[method] || method; }
 export function initials(name) { return String(name || 'CH').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join(''); }
+
+/* Invoice PDF sharing ------------------------------------------------------ */
+// The share sheet receives a real File, rather than a URL with a .pdf suffix.
+// This is important: WhatsApp, Telegram, email and other apps can receive an
+// attachment when the browser/OS supports file sharing.
+function invoicePdfFilename(invoice) {
+  const number = String(invoice.invoice_number || invoice.id || 'document').replace(/[\\/:*?"<>|]/g, '-');
+  return `invoice-${number}.pdf`;
+}
+function invoicePdfRequest(invoice, options) {
+  if (options.publicToken) return `/api/public/invoices/${encodeURIComponent(options.publicToken)}/pdf?download=1`;
+  return `/api/invoices/${invoice.id}/pdf?download=1`;
+}
+function invoiceShareLink(invoice, options) {
+  if (options.publicToken) {
+    if (isLocalMode) return location.href;
+    return `${location.origin}/share/${encodeURIComponent(options.publicToken)}`;
+  }
+  return shareUrl(invoice);
+}
+function invoicePdfLink(invoice, options) {
+  // A backend-free share link contains a snapshot and cannot expose a server
+  // PDF URL on another device. In local mode the link opens the public page,
+  // whose PDF button creates the same Blob locally.
+  if (isLocalMode) return invoiceShareLink(invoice, options);
+  const token = options.publicToken || invoice.share_token;
+  return token
+    ? `${location.origin}/api/public/invoices/${encodeURIComponent(token)}/pdf?download=1`
+    : `${location.origin}/api/invoices/${invoice.id}/pdf?download=1`;
+}
+function savePdfBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url; anchor.download = filename;
+  document.body.appendChild(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function pdfSizeLabel(bytes) {
+  if (bytes < 1024) return `${bytes} بایت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} کیلو‌بایت`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} مگابایت`;
+}
+function pdfPlatformLinks(invoice, link) {
+  const text = encodeURIComponent(`فاکتور ${invoice.invoice_number} — ${money(invoice.total)}`);
+  const url = encodeURIComponent(link);
+  return {
+    whatsapp: `https://wa.me/?text=${text}%0A${url}`,
+    telegram: `https://t.me/share/url?url=${url}&text=${text}`,
+    email: `mailto:?subject=${encodeURIComponent(`فاکتور ${invoice.invoice_number}`)}&body=${text}%0A${url}`,
+    sms: `sms:?body=${text}%0A${url}`
+  };
+}
+
+/**
+ * Fetch the invoice as a PDF Blob and offer a platform-neutral share sheet.
+ * `options.publicToken` is used by the unauthenticated public invoice page;
+ * `options.button` is disabled only while the PDF is being generated.
+ */
+export async function openInvoiceShare(invoice, options = {}) {
+  if (!invoice) return null;
+  const button = options.button;
+  if (button) button.disabled = true;
+  let sourceBlob;
+  try {
+    sourceBlob = await apiBlob(invoicePdfRequest(invoice, options));
+    if (!sourceBlob?.size) throw new Error('فایل PDF خالی دریافت شد.');
+  } catch (error) {
+    toast(error.message || 'دریافت فایل PDF ناموفق بود.', 'error');
+    return null;
+  } finally { if (button) button.disabled = false; }
+
+  const blob = sourceBlob.type === 'application/pdf' ? sourceBlob : new Blob([sourceBlob], { type: 'application/pdf' });
+  const filename = invoicePdfFilename(invoice);
+  let file;
+  if (typeof File === 'function') file = new File([blob], filename, { type: 'application/pdf' });
+  else {
+    // Older WebViews may expose Blob but not the File constructor. Keep the
+    // PDF MIME type and add only the filename; never overwrite Blob.type.
+    file = blob;
+    try { Object.defineProperty(file, 'name', { value: filename, configurable: true }); }
+    catch (_) { file = Object.assign(blob, { name: filename }); }
+  }
+  const canShareFiles = Boolean(
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function' &&
+    (typeof navigator.canShare !== 'function' || (() => {
+      try { return navigator.canShare({ files: [file] }); } catch (_) { return false; }
+    })())
+  );
+  const pdfLink = invoicePdfLink(invoice, options);
+  const message = `CHAW COFFEE\nفاکتور ${invoice.invoice_number}\nمبلغ نهایی: ${money(invoice.total)}`;
+  const links = pdfPlatformLinks(invoice, pdfLink);
+  const body = `
+    <div class="invoice-share-panel">
+      <div class="invoice-share-file">${icon('pdf', 28)}<div><strong>${escapeHtml(filename)}</strong><small>فایل PDF واقعی · ${pdfSizeLabel(blob.size)}</small></div><span class="badge issued">آماده</span></div>
+      <p class="invoice-share-help">برای پیوست واقعی، «اشتراک فایل PDF» را انتخاب کنید و برنامه دلخواه را از پنجرهٔ اشتراک‌گذاری سیستم انتخاب کنید.</p>
+      <div class="invoice-share-actions">
+        <button type="button" class="button primary" data-share-native>${icon('share', 17)} ${canShareFiles ? 'اشتراک فایل PDF' : 'دانلود فایل برای پیوست'}</button>
+        <button type="button" class="button secondary" data-share-download>${icon('download', 17)} دانلود PDF</button>
+        <button type="button" class="button ghost" data-share-print>${icon('print', 17)} چاپ / PDF مرورگر</button>
+      </div>
+      <div class="invoice-share-fallback">
+        <strong>جایگزین با لینک (بدون پیوست خودکار):</strong>
+        <div class="invoice-share-platforms">
+          <a class="button secondary small" target="_blank" rel="noopener" href="${escapeHtml(links.whatsapp)}">واتساپ</a>
+          <a class="button secondary small" target="_blank" rel="noopener" href="${escapeHtml(links.telegram)}">تلگرام</a>
+          <a class="button secondary small" href="${escapeHtml(links.email)}">ایمیل</a>
+          <a class="button secondary small" href="${escapeHtml(links.sms)}">پیامک</a>
+        </div>
+        <p>این لینک‌ها فایل را پیوست نمی‌کنند؛ برای ارسال پیوست، فایل PDF را از دکمهٔ بالا دریافت و در برنامه دلخواه پیوست کنید.</p>
+      </div>
+    </div>`;
+  const form = openModal({ title: `ارسال فاکتور ${invoice.invoice_number}`, body, wide: true, hideSubmit: true });
+  if (!form) return null;
+  const root = $('#modal-root');
+  $('[data-share-download]', root).onclick = () => { savePdfBlob(blob, filename); toast('فایل PDF دانلود شد.'); };
+  $('[data-share-print]', root).onclick = () => {
+    $('[data-modal-close]', root)?.click();
+    setTimeout(() => window.print(), 120);
+  };
+  $('[data-share-native]', root).onclick = async event => {
+    const nativeButton = event.currentTarget; nativeButton.disabled = true;
+    try {
+      if (!canShareFiles) {
+        savePdfBlob(blob, filename);
+        toast('مرورگر اشتراک فایل را پشتیبانی نمی‌کند؛ فایل PDF دانلود شد تا در برنامه دلخواه پیوست شود.', 'info');
+      } else {
+        await navigator.share({ title: `فاکتور ${invoice.invoice_number}`, text: message, files: [file] });
+        toast('فایل PDF برای اشتراک‌گذاری ارسال شد.');
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        // A browser can advertise share() but reject files (older WebViews are
+        // a common case). Leave the user with a real, explicitly named PDF.
+        savePdfBlob(blob, filename);
+        toast('اشتراک فایل انجام نشد؛ فایل PDF دانلود شد تا در برنامه دلخواه پیوست شود.', 'info');
+      }
+    } finally { nativeButton.disabled = false; }
+  };
+  return form;
+}

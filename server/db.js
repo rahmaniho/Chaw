@@ -198,6 +198,8 @@ const defaultSettings = {
   store_header: 'Simple. Fast. Accurate.',
   currency: 'TOMAN',
   invoice_prefix: 'CHAW',
+  invoice_page_size: 'A4',
+  invoice_orientation: 'landscape',
   allow_negative_stock: '0',
   low_stock_alerts: '1',
   sms_provider: 'none',
