@@ -32,6 +32,21 @@ export function ensureJalaali() {
 }
 export function todayISO() { return new Date().toISOString().slice(0, 10); }
 export function todayJalali() { return persianDate(todayISO()); }
+const JALALI_MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
+export function jalaliDateLabel(iso = todayISO()) {
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(`${String(iso).slice(0, 10)}T12:00:00Z`));
+  } catch (_) {
+    if (!globalThis.jalaali) return String(iso).slice(0, 10);
+    const [jy, jm, jd] = persianDate(iso).split('/').map(Number);
+    return `${String(jd).replace(/\d/g, digit => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)])} ${JALALI_MONTHS[jm - 1]} ${String(jy).replace(/\d/g, digit => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)])}`;
+  }
+}
+export function backupFilename(iso = todayISO()) {
+  const label = jalaliDateLabel(iso).replace(/\s+/g, '-');
+  return `فایل-پشتیبان-${label}.json`;
+}
 function isValidGregorianDate(year, month, day) {
   if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || year < 1 || month < 1 || month > 12 || day < 1) return false;
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);

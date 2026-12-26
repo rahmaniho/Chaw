@@ -2,19 +2,20 @@ import { createXlsx } from './xlsx.js';
 import { decodeShare, encodeShare } from './share-codec.js';
 import {
   ensureJalaali, latinDigits, toInteger, toQuantity, normalizeDate, todayISO, todayJalali,
-  persianDate, jalaliMonthRange, convertQuantity, priceForUnit
+  persianDate, jalaliMonthRange, convertQuantity, priceForUnit, jalaliDateLabel, backupFilename
 } from './date-utils.js';
 
 const STORAGE_KEY = 'chaw_local_database_v1';
+const BACKUP_STATUS_KEY = 'chaw_local_backup_status_v1';
 const TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'expenses', 'stock_movements', 'product_price_history', 'audit_logs', 'sms_logs', 'users', 'sessions'];
 const clone = value => JSON.parse(JSON.stringify(value));
 const bool = value => value === true || value === '1' || value === 1;
 const DEFAULT_SETTINGS = {
   store_name: 'CHAW COFFEE', store_title: 'حسابداری فروش قهوه', store_phone: '021-00000000',
-  store_address: 'تهران، ایران', store_header: 'Simple. Fast. Accurate.', currency: 'TOMAN', invoice_prefix: 'CHAW',
+  store_address: 'تهران، ایران', store_header: 'ساده، سریع و دقیق.', currency: 'TOMAN', invoice_prefix: 'CHAW',
   invoice_page_size: 'A4', invoice_orientation: 'landscape',
   allow_negative_stock: false, low_stock_alerts: true, sms_provider: 'none', sms_webhook_url: '', sms_api_key: '',
-  sms_template: 'فاکتور {invoice_number} — مبلغ نهایی: {total} تومان — مانده: {balance} تومان — {pdf_url}', theme: 'espresso'
+  sms_template: 'فاکتور {invoice_number} — مبلغ نهایی: {total} {currency} — مانده: {balance} {currency} — {pdf_url}', theme: 'espresso'
 };
 function initialDatabase() {
   return {
@@ -64,6 +65,7 @@ function randomToken() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 function settings() { load(); return db.settings; }
+function currencyLabel() { return String(settings().currency || 'TOMAN').toUpperCase() === 'RIAL' ? 'ریال' : 'تومان'; }
 function cleanSettings() { return { ...settings(), sms_api_key: '', sms_api_key_set: Boolean(settings().sms_api_key) }; }
 function userView(user) { const { password, ...safe } = user; return safe; }
 function currentUser() { load(); return db.users[0]; }
@@ -379,9 +381,38 @@ function reportProducts() {
   return { products, summary: { stock_value: products.reduce((sum, product) => sum + Number(product.stock) * Number(product.purchase_price), 0), low_stock: products.filter(product => product.min_stock > 0 && product.stock <= product.min_stock).length } };
 }
 function backup() {
-  load(); const tables = {};
+  load(); const tables = {}; const iso = todayISO(); const label = jalaliDateLabel(iso);
   for (const table of [...TABLES, 'settings']) tables[table] = table === 'settings' ? { columns: Object.keys(db.settings), rows: [clone(db.settings)] } : { columns: Object.keys(db[table][0] || {}), rows: clone(db[table]) };
-  return { application: 'CHAW COFFEE', version: 1, exported_at: new Date().toISOString(), tables };
+  return {
+    application: 'CHAW COFFEE', version: 1, backup_name: 'فایل پشتیبان',
+    backup_date: label, backup_number: label, backup_date_jalali: persianDate(iso),
+    exported_at: new Date().toISOString(), tables
+  };
+}
+function dailyBackupKey(iso = todayISO()) { return `chaw_local_backup_${iso}`; }
+function backupInfo() {
+  const iso = todayISO(); const label = jalaliDateLabel(iso); let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(BACKUP_STATUS_KEY) || '{}'); } catch (_) {}
+  return {
+    application: 'CHAW COFFEE', ...saved,
+    backup_name: 'فایل پشتیبان', backup_date: label,
+    backup_number: label, backup_date_jalali: persianDate(iso), filename: backupFilename(iso),
+    exists: Boolean(localStorage.getItem(dailyBackupKey(iso))), automatic: true, local_mode: true
+  };
+}
+function ensureDailyBackup() {
+  load(); const iso = todayISO(); const key = dailyBackupKey(iso);
+  try {
+    if (!localStorage.getItem(key)) {
+      const data = backup(); localStorage.setItem(key, JSON.stringify(data, null, 2));
+      const info = backupInfo(); localStorage.setItem(BACKUP_STATUS_KEY, JSON.stringify({ ...info, created_at: data.exported_at }));
+    }
+    return backupInfo();
+  } catch (error) {
+    const info = { ...backupInfo(), exists: false, error: 'حافظه مرورگر برای ایجاد فایل پشتیبان کافی نیست.' };
+    try { localStorage.setItem(BACKUP_STATUS_KEY, JSON.stringify(info)); } catch (_) {}
+    return info;
+  }
 }
 function restore(backupData) {
   if (!backupData || backupData.application !== 'CHAW COFFEE' || !backupData.tables) fail(400, 'فایل پشتیبان معتبر نیست.');
@@ -404,11 +435,11 @@ async function sendSms(kind, id) {
   if (kind === 'invoice') {
     invoice = invoiceWithItems(id); if (!invoice) fail(404, 'فاکتور پیدا نشد.'); customer = db.customers.find(item => String(item.id) === String(invoice.customer_id)); phone = String(invoice.customer_phone || '').replace(/\D/g, '');
     const base = new URL('./', location.href).href; const token = encodeShare({ invoice, settings: cleanSettings() }); const pdfUrl = `${base}#/share/${token}`;
-    const values = { invoice_number: invoice.invoice_number, total: invoice.total, paid: invoice.paid, balance: invoice.balance, pdf_url: pdfUrl };
-    message = settings().sms_template || 'فاکتور {invoice_number} — مبلغ نهایی: {total} تومان — مانده: {balance} تومان'; for (const [key, value] of Object.entries(values)) message = message.split(`{${key}}`).join(String(value));
+    const values = { invoice_number: invoice.invoice_number, total: invoice.total, paid: invoice.paid, balance: invoice.balance, currency: currencyLabel(), pdf_url: pdfUrl };
+    message = settings().sms_template || 'فاکتور {invoice_number} — مبلغ نهایی: {total} {currency} — مانده: {balance} {currency}'; for (const [key, value] of Object.entries(values)) message = message.split(`{${key}}`).join(String(value));
   } else {
     customer = requireRecord('customers', id, 'مشتری پیدا نشد.'); phone = String(customer.phone || '').replace(/\D/g, ''); const balance = customerBalance(customer.id);
-    message = `CHAW COFFEE\n${customer.company || customer.name} عزیز،\nمانده بدهی شما: ${balance} تومان.\nلطفاً برای تسویه تماس بگیرید.\n${settings().store_phone || ''}`;
+    message = `CHAW COFFEE\n${customer.company || customer.name} عزیز،\nمانده بدهی شما: ${balance} ${currencyLabel()}.\nلطفاً برای تسویه تماس بگیرید.\n${settings().store_phone || ''}`;
   }
   if (!phone) fail(400, 'برای این مشتری شماره موبایل ثبت نشده است.');
   const log = { invoice_id: invoice?.id || null, customer_id: customer?.id || null, phone, message, status: 'not_configured', provider_response: '' };
@@ -490,9 +521,18 @@ async function route(method, parts, query, body) {
   if (first === 'reports' && second === 'financial') return reportFinancial(query.get('from'), query.get('to'));
   if (first === 'reports' && second === 'products') return reportProducts();
   if (first === 'settings' && method === 'GET') return cleanSettings();
-  if (first === 'settings' && method === 'PUT') { const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'invoice_page_size', 'invoice_orientation', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme']; transaction(() => { for (const key of allowed) if (body[key] !== undefined && !(key === 'sms_api_key' && body[key] === '' && settings().sms_api_key)) db.settings[key] = body[key]; audit('settings.update', 'settings', 'settings', { keys: Object.keys(body) }); }); return cleanSettings(); }
+  if (first === 'settings' && method === 'PUT') {
+    const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'invoice_page_size', 'invoice_orientation', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme'];
+    if (body.currency !== undefined && !['TOMAN', 'RIAL'].includes(String(body.currency).toUpperCase())) fail(400, 'واحد پول باید تومان یا ریال باشد.');
+    transaction(() => {
+      for (const key of allowed) if (body[key] !== undefined && !(key === 'sms_api_key' && body[key] === '' && settings().sms_api_key)) db.settings[key] = key === 'currency' ? String(body[key]).toUpperCase() : body[key];
+      audit('settings.update', 'settings', 'settings', { keys: Object.keys(body) });
+    });
+    return cleanSettings();
+  }
   if (first === 'audit') return db.audit_logs.slice().sort((a, b) => b.id - a.id).slice(0, 300);
-  if (first === 'backup' && method === 'GET') return backup();
+  if (first === 'backup' && second === 'info') return backupInfo();
+  if (first === 'backup' && method === 'GET') { ensureDailyBackup(); return backup(); }
   if (first === 'restore' && method === 'POST') return restore(body);
   if (first === 'public' && second === 'invoices' && third) return publicInvoice(third);
   fail(404, 'مسیر درخواستی پیدا نشد.');
@@ -507,20 +547,20 @@ function reportRows(type, from, to) {
   }
   if (type === 'financial') {
     const report = reportFinancial(from, to); const rows = [['مجموع دریافت‌ها', report.receipts], ['پرداخت به تأمین‌کنندگان', report.supplier_payments], ['هزینه‌های جاری', report.expenses], ['سود ناخالص', report.gross_profit]];
-    return { headers: ['شرح', 'مبلغ تومان'], rows, pdfRows: rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} تومان` })) };
+    return { headers: ['شرح', `مبلغ ${currencyLabel()}`], rows, pdfRows: rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} ${currencyLabel()}` })) };
   }
   const report = reportProducts(); const rows = report.products.map(product => [product.name, product.code, product.unit, product.stock, product.min_stock, product.purchase_price, product.wholesale_price, product.retail_price, product.stock * product.purchase_price, product.sales_amount]);
   return { headers: ['محصول', 'کد', 'واحد', 'موجودی', 'حداقل', 'قیمت خرید', 'قیمت عمده', 'قیمت خرده', 'ارزش موجودی', 'فروش'], rows, pdfRows: rows.slice(0, 18).map(row => ({ label: row[0], value: row[8] })) };
 }
 
 export async function localRequest(path, options = {}) {
-  await ensureJalaali(); const url = new URL(path, location.origin); const method = (options.method || 'GET').toUpperCase();
+  await ensureJalaali(); ensureDailyBackup(); const url = new URL(path, location.origin); const method = (options.method || 'GET').toUpperCase();
   let body = options.body || {}; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (_) { body = {}; } }
   const parts = url.pathname.split('/').filter(Boolean); if (parts[0] === 'api') parts.shift();
   return clone(await route(method, parts, url.searchParams, body));
 }
 export async function localBlob(path) {
-  await ensureJalaali(); const url = new URL(path, location.origin); const parts = url.pathname.split('/').filter(Boolean); if (parts[0] === 'api') parts.shift();
+  await ensureJalaali(); ensureDailyBackup(); const url = new URL(path, location.origin); const parts = url.pathname.split('/').filter(Boolean); if (parts[0] === 'api') parts.shift();
   const [first, second, third, fourth] = parts;
   if (first === 'invoices' && second && third === 'pdf') { const invoice = invoiceWithItems(second); if (!invoice) fail(404, 'فاکتور پیدا نشد.'); const pdf = await import('./local-pdf.js'); return new Blob([await pdf.generateInvoicePdf(invoice, settings())], { type: 'application/pdf' }); }
   if (first === 'customers' && second && third === 'statement.pdf') { const customer = requireRecord('customers', second, 'مشتری پیدا نشد.'); const pdf = await import('./local-pdf.js'); return new Blob([await pdf.generateStatementPdf(customerSummary(customer), ledgerForCustomer(second), settings())], { type: 'application/pdf' }); }

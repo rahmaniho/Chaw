@@ -40,5 +40,6 @@ export function icon(name, size = 20, className = '') {
   return `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.box}</svg>`;
 }
 export function logoMark(size = 44) {
-  return `<svg class="logo-mark" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-label="CHAW COFFEE"><circle cx="32" cy="32" r="29" fill="#C49A5A"/><circle cx="32" cy="32" r="23" fill="#2B1A12"/><path d="M19 27h23v12a10 10 0 0 1-10 10h-3a10 10 0 0 1-10-10V27Z" fill="#F7F2E8"/><path d="M42 30h4a6 6 0 0 1 0 12h-4" stroke="#F7F2E8" stroke-width="3"/><path d="M25 25c-3-4 3-5 0-10M33 25c-3-4 3-5 0-10" stroke="#C49A5A" stroke-width="2.5" stroke-linecap="round"/><path d="M23 32h15" stroke="#C49A5A" stroke-width="3" stroke-linecap="round"/></svg>`;
+  // The uploaded square artwork is used everywhere the old vector mark appeared.
+  return `<img class="logo-mark" src="./assets/app-icon.png" width="${size}" height="${size}" alt="CHAW COFFEE" loading="eager" decoding="async">`;
 }

@@ -212,3 +212,12 @@
   .invoice-preview.formal-invoice[data-page-orientation="portrait"] .invoice-totals { min-height: 82px !important; }
   .invoice-preview.formal-invoice[data-page-orientation="portrait"] .invoice-signature > div { height: 42px !important; }
 }
+
+/* Uploaded CHAW artwork in the printable invoice header. */
+.formal-invoice .invoice-doc-brand { display: flex; align-items: center; gap: 8px; }
+.formal-invoice .invoice-doc-brand > div { min-width: 0; }
+.formal-invoice .invoice-doc-logo { width: 58px; height: 55px; object-fit: contain; flex: 0 0 auto; }
+@media print {
+  .formal-invoice .invoice-doc-logo { width: 46px !important; height: 44px !important; }
+  .formal-invoice .invoice-doc-brand { gap: 5px !important; }
+}

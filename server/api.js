@@ -5,16 +5,25 @@ const path = require('path');
 const { db, getSettings, setSetting, audit, transaction, root } = require('./db');
 const { login, logout, optionalAuth, requireAuth, me, changePassword } = require('./auth');
 const {
-  toInteger, toQuantity, normalizeDate, todayISO, todayJalali, persianDate, customerBalance,
+  toInteger, toQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate, customerBalance,
   invoiceFinancials, invoiceWithItems, asyncRoute, httpError, latinDigits
 } = require('./utils');
 const invoiceService = require('./invoice-service');
 const pdf = require('./pdf');
 const { createXlsx } = require('./xlsx');
+const { createBackup, ensureDailyBackup, backupStatus, backupFilename } = require('./backup');
 
 const router = express.Router();
 const asyncH = asyncRoute;
 const TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'expenses', 'product_price_history', 'stock_movements', 'settings', 'users', 'audit_logs', 'sms_logs'];
+
+function runDailyBackup() {
+  try { ensureDailyBackup(); } catch (error) { console.error(`پشتیبان خودکار روزانه: ${error.message}`); }
+}
+// Check on API traffic as well as startup so a long-running server crosses
+// midnight without missing the next day's snapshot.
+router.use((req, res, next) => { runDailyBackup(); next(); });
+runDailyBackup();
 
 function sendPdf(res, buffer, filename, download = false) {
   res.setHeader('Content-Type', 'application/pdf');
@@ -243,7 +252,7 @@ router.post('/customers/:id/sms', asyncH(async (req, res) => {
   const balance = customerBalance(customer.id); const phone = String(customer.phone || '').replace(/\D/g, '');
   if (!phone) throw httpError(400, 'برای این مشتری شماره موبایل ثبت نشده است.');
   const settings = getSettings();
-  const message = `CHAW COFFEE\\n${customer.company || customer.name} عزیز،\\nمانده بدهی شما: ${balance} تومان.\\nلطفاً برای تسویه تماس بگیرید.\\n${settings.store_phone || ''}`;
+  const message = `CHAW COFFEE\\n${customer.company || customer.name} عزیز،\\nمانده بدهی شما: ${balance} ${currencyLabel(settings)}.\\nلطفاً برای تسویه تماس بگیرید.\\n${settings.store_phone || ''}`;
   if (!settings.sms_webhook_url || settings.sms_provider === 'none') throw httpError(409, 'پنل پیامکی تنظیم نشده است. ابتدا در تنظیمات آدرس API پیامک را وارد کنید.');
   let responseText = '';
   try {
@@ -282,8 +291,8 @@ router.post('/invoices/:id/sms', asyncH(async (req, res) => {
   const settings = getSettings(); const phone = String(invoice.customer_phone || '').replace(/\D/g, '');
   if (!phone) throw httpError(400, 'برای مشتری شماره موبایل ثبت نشده است.');
   const base = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`;
-  const values = { invoice_number: invoice.invoice_number, total: invoice.total, paid: invoice.paid, balance: invoice.balance, pdf_url: `${base}/api/public/invoices/${invoice.share_token}/pdf` };
-  let message = settings.sms_template || 'فاکتور {invoice_number} — مبلغ نهایی: {total} تومان — مانده: {balance} تومان';
+  const values = { invoice_number: invoice.invoice_number, total: invoice.total, paid: invoice.paid, balance: invoice.balance, currency: currencyLabel(settings), pdf_url: `${base}/api/public/invoices/${invoice.share_token}/pdf` };
+  let message = settings.sms_template || 'فاکتور {invoice_number} — مبلغ نهایی: {total} {currency} — مانده: {balance} {currency}';
   for (const [key, value] of Object.entries(values)) message = message.split(`{${key}}`).join(String(value));
   if (!settings.sms_webhook_url || settings.sms_provider === 'none') {
     db.prepare("INSERT INTO sms_logs(invoice_id,customer_id,phone,message,status,provider_response) VALUES (?,?,?,?,'not_configured',?)").run(invoice.id, invoice.customer_id, phone, message, 'پنل پیامکی تنظیم نشده است');
@@ -473,11 +482,11 @@ router.get('/reports/export', asyncH(async (req, res) => {
       ['سود ناخالص', value("SELECT COALESCE(SUM(total-cost_total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?", from, to)]
     ];
     if (format === 'pdf') {
-      const reportRows = rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} تومان` }));
+      const reportRows = rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} ${currencyLabel(getSettings())}` }));
       return sendPdf(res, await pdf.generateReportPdf('گزارش مالی', reportRows, getSettings()), `financial-${from}-${to}.pdf`, true);
     }
-    if (format === 'excel') return sendExcel(res, `financial-${from}-${to}.xlsx`, ['شرح', 'مبلغ تومان'], rows);
-    return sendCsv(res, `financial-${from}-${to}.csv`, ['شرح', 'مبلغ تومان'], rows);
+    if (format === 'excel') return sendExcel(res, `financial-${from}-${to}.xlsx`, ['شرح', `مبلغ ${currencyLabel(getSettings())}`], rows);
+    return sendCsv(res, `financial-${from}-${to}.csv`, ['شرح', `مبلغ ${currencyLabel(getSettings())}`], rows);
   }
   if (type === 'products') {
     const products = db.prepare(`SELECT p.name,p.code,p.unit,p.stock,p.min_stock,p.purchase_price,p.wholesale_price,p.retail_price,
@@ -499,7 +508,9 @@ router.put('/settings', (req, res) => {
   const allowed = ['store_name', 'store_title', 'store_phone', 'store_address', 'store_header', 'currency', 'invoice_prefix', 'invoice_page_size', 'invoice_orientation', 'allow_negative_stock', 'low_stock_alerts', 'sms_provider', 'sms_webhook_url', 'sms_api_key', 'sms_template', 'theme'];
   for (const key of allowed) if (req.body[key] !== undefined) {
     if (key === 'sms_api_key' && req.body[key] === '' && getSettings().sms_api_key) continue;
-    setSetting(key, req.body[key]);
+    if (key === 'currency' && !['TOMAN', 'RIAL'].includes(String(req.body[key]).toUpperCase())) throw httpError(400, 'واحد پول باید تومان یا ریال باشد.');
+    const value = key === 'currency' ? String(req.body[key]).toUpperCase() : req.body[key];
+    setSetting(key, value);
   }
   audit('settings.update', 'settings', 'settings', { keys: Object.keys(req.body) }, req.user.id); res.json(cleanSettings(getSettings()));
 });
@@ -509,13 +520,13 @@ router.get('/audit', (req, res) => {
   if (req.query.entity_id) { clauses.push('entity_id=?'); params.push(req.query.entity_id); }
   res.json(db.prepare(`SELECT * FROM audit_logs ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY id DESC LIMIT 300`).all(...params));
 });
+router.get('/backup/info', (req, res) => res.json(backupStatus()));
 router.get('/backup', (req, res) => {
-  const backup = { application: 'CHAW COFFEE', version: 1, exported_at: new Date().toISOString(), tables: {} };
-  for (const table of TABLES) {
-    const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
-    backup.tables[table] = { columns, rows: db.prepare(`SELECT * FROM ${table}`).all() };
-  }
-  res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="chaw-backup.json"'); res.send(JSON.stringify(backup, null, 2));
+  const today = todayISO(); const backup = createBackup(today); const filename = backupFilename(today);
+  const fallback = `chaw-backup-${persianDate(today).replace(/\//g, '-')}.json`;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.send(JSON.stringify(backup, null, 2));
 });
 router.post('/restore', (req, res) => {
   const backup = req.body; if (!backup || backup.application !== 'CHAW COFFEE' || !backup.tables) throw httpError(400, 'فایل پشتیبان معتبر نیست.');
