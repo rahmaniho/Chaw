@@ -19,7 +19,11 @@ const COLORS = {
   muted: rgb(0.43, 0.40, 0.36),
   line: rgb(0.87, 0.84, 0.78),
   green: rgb(0.12, 0.43, 0.29),
-  red: rgb(0.65, 0.20, 0.16)
+  red: rgb(0.65, 0.20, 0.16),
+  formalLine: rgb(0.52, 0.52, 0.52),
+  formalMuted: rgb(0.34, 0.34, 0.34),
+  formalHeader: rgb(0.95, 0.95, 0.95),
+  formalTotal: rgb(0.97, 0.97, 0.97)
 };
 const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
 function faDigits(value) { return String(value ?? '').replace(/\d/g, d => persianDigits[Number(d)]); }
@@ -127,91 +131,138 @@ function header(page, regular, bold, settings, invoice, subtitle = 'فاکتور
   draw(page, regular, settings.store_address || '', 150, page.getHeight() - 84, { size: 8.5, color: COLORS.cream });
   draw(page, regular, settings.store_header || 'Simple. Fast. Accurate.', right, page.getHeight() - 98, { size: 9, color: COLORS.gold, align: 'right', direction: 'ltr' });
 }
-function invoiceMeta(page, regular, bold, invoice, settings) {
-  const y = page.getHeight() - 148; const right = page.getWidth() - 42;
-  const numberLabel = 'شماره فاکتور:';
-  const numberLabelWidth = draw(page, bold, numberLabel, right, y, { size: 12, align: 'right' });
-  draw(page, bold, invoice.invoice_number, right - numberLabelWidth - 8, y, { size: 12, align: 'right', direction: 'ltr' });
-  const dateLabel = 'تاریخ شمسی:';
-  const dateLabelWidth = draw(page, regular, dateLabel, right, y - 22, { size: 10, color: COLORS.muted, align: 'right' });
-  draw(page, regular, faDigits(persianDate(invoice.invoice_date)), right - dateLabelWidth - 8, y - 22, { size: 10, color: COLORS.muted, align: 'right', direction: 'ltr' });
-  const status = invoice.status === 'void' ? 'ابطال‌شده' : invoice.is_proforma ? 'پیش‌فاکتور' : invoice.kind === 'return' ? 'برگشت از فروش' : invoice.sale_type === 'wholesale' ? 'فروش عمده' : 'فروش خرده';
-  draw(page, regular, status, 42, y, { size: 10, color: invoice.status === 'void' ? COLORS.red : COLORS.coffee });
-  if (invoice.status === 'void' && invoice.void_reason) draw(page, regular, `دلیل ابطال: ${invoice.void_reason}`, 42, y - 22, { size: 9, color: COLORS.red });
+function borderRect(page, x, y, w, h, fill = COLORS.paper, stroke = COLORS.formalLine, thickness = 0.55) {
+  page.drawRectangle({ x, y, width: w, height: h, color: fill, borderColor: stroke, borderWidth: thickness });
 }
-function customerBox(page, regular, bold, invoice) {
-  const y = page.getHeight() - 220; const right = page.getWidth() - 42;
-  rect(page, 42, y - 62, page.getWidth() - 84, 76, COLORS.cream);
-  draw(page, bold, 'اطلاعات مشتری', right - 14, y - 2, { size: 11, align: 'right', color: COLORS.coffee });
-  const name = invoice.customer_company ? `${invoice.customer_name} — ${invoice.customer_company}` : invoice.customer_name;
-  draw(page, regular, name, right - 14, y - 23, { size: 11, align: 'right' });
-  const phoneLabel = 'تلفن:';
-  const phoneLabelWidth = draw(page, regular, phoneLabel, right - 14, y - 43, { size: 9, color: COLORS.muted, align: 'right' });
-  draw(page, regular, invoice.customer_phone ? faDigits(invoice.customer_phone) : 'ثبت نشده', right - 14 - phoneLabelWidth - 6, y - 43, { size: 9, color: COLORS.muted, align: 'right' });
-  draw(page, regular, invoice.customer_address || '', 56, y - 43, { size: 9, color: COLORS.muted });
+function fitText(font, text, size, maxWidth) {
+  let value = String(text ?? '');
+  if (width(font, value, size) <= maxWidth) return value;
+  while (value.length > 1 && width(font, `${value}…`, size) > maxWidth) value = value.slice(0, -1);
+  return `${value}…`;
 }
-function itemsTable(page, regular, bold, invoice, startY = null, rowOffset = 0) {
-  const left = 42; const right = page.getWidth() - 42; const tableWidth = right - left;
-  const columns = [
-    { key: 'row', label: 'ردیف', width: 30, align: 'center' },
-    { key: 'name', label: 'نام محصول', width: 142, align: 'right' },
-    { key: 'quantity', label: 'مقدار', width: 58, align: 'center' },
-    { key: 'unit', label: 'واحد', width: 45, align: 'center' },
-    { key: 'price', label: 'قیمت واحد', width: 105, align: 'right' },
-    { key: 'total', label: 'مبلغ کل', width: tableWidth - 380, align: 'right' }
+function unitName(unit) {
+  return ({ kg: 'کیلوگرم', g: 'گرم', package: 'بسته', count: 'عدد' })[unit] || unit || '—';
+}
+function formalHeader(page, regular, bold, settings, invoice, subtitle) {
+  const w = page.getWidth(); const h = page.getHeight(); const left = 28; const right = w - 28;
+  draw(page, bold, fitText(bold, settings.store_name || 'CHAW COFFEE', 16, 220), right, h - 29, { size: 16, align: 'right' });
+  draw(page, regular, fitText(regular, settings.store_title || 'حسابداری فروش قهوه', 9, 220), right, h - 45, { size: 9, color: COLORS.formalMuted, align: 'right' });
+  draw(page, bold, fitText(bold, subtitle, 18, 190), w / 2, h - 29, { size: 18, align: 'center' });
+  draw(page, regular, invoice.status === 'void' ? 'سند ابطال‌شده' : 'سند فروش', w / 2, h - 45, { size: 9, color: COLORS.formalMuted, align: 'center' });
+  draw(page, regular, fitText(regular, `شماره فاکتور: ${invoice.invoice_number}`, 9, 220), left, h - 29, { size: 9 });
+  draw(page, regular, `تاریخ شمسی: ${faDigits(persianDate(invoice.invoice_date))}`, left, h - 45, { size: 9, color: COLORS.formalMuted });
+  line(page, left, h - 57, right, h - 57, COLORS.formalLine, 0.7);
+}
+function formalParties(page, regular, bold, invoice, settings) {
+  const w = page.getWidth(); const h = page.getHeight(); const left = 28; const right = w - 28; const tableWidth = right - left;
+  const top = h - 70; const rowHeight = 47; const columnWidth = tableWidth / 3;
+  const rows = [
+    { title: 'فروشنده', name: settings.store_name || 'CHAW COFFEE', phone: settings.store_phone, address: settings.store_address, nameLabel: 'نام / فروشگاه' },
+    { title: 'خریدار', name: invoice.customer_company ? `${invoice.customer_name} — ${invoice.customer_company}` : invoice.customer_name, phone: invoice.customer_phone, address: invoice.customer_address, nameLabel: 'نام / شرکت' }
   ];
-  let y = startY ?? (page.getHeight() - 310);
-  rect(page, left, y - 25, tableWidth, 30, COLORS.espresso);
-  let cursor = right;
-  for (const col of columns) {
-    const colRight = cursor; cursor -= col.width;
-    draw(page, bold, col.label, col.align === 'center' ? colRight - col.width / 2 : colRight - 7, y - 16, { size: 9, color: COLORS.paper, align: col.align === 'center' ? 'center' : 'right' });
-  }
-  y -= 25;
-  invoice.items.forEach((item, index) => {
-    const rowHeight = 30;
-    if (index % 2 === 0) rect(page, left, y - rowHeight, tableWidth, rowHeight, COLORS.cream);
-    cursor = right;
-    const values = {
-      row: faDigits(rowOffset + index + 1), name: item.product_name, quantity: faDigits(Number(item.quantity).toLocaleString('en-US')),
-      unit: item.unit, price: number(item.unit_price), total: number(item.line_total)
-    };
-    for (const col of columns) {
-      const colRight = cursor; cursor -= col.width;
-      const value = values[col.key];
-      const maxWidth = col.width - 12;
-      let display = String(value);
-      if (col.key === 'name' && width(regular, display, 9) > maxWidth) {
-        while (display.length > 3 && width(regular, `${display}…`, 9) > maxWidth) display = display.slice(0, -1);
-        display += '…';
-      }
-      draw(page, regular, display, col.align === 'center' ? colRight - col.width / 2 : colRight - 7, y - 18, { size: col.key === 'name' ? 9 : 8.5, align: col.align === 'center' ? 'center' : 'right', color: COLORS.text });
-    }
-    line(page, left, y - rowHeight, right, y - rowHeight, COLORS.line, 0.45);
-    y -= rowHeight;
+  rows.forEach((row, index) => {
+    const y = top - index * rowHeight; const bottom = y - rowHeight;
+    borderRect(page, left, bottom, tableWidth, rowHeight, COLORS.paper);
+    line(page, left, y - 15, right, y - 15, COLORS.formalLine, 0.5);
+    draw(page, bold, row.title, w / 2, y - 11, { size: 9, align: 'center' });
+    const fields = [
+      { label: row.nameLabel, value: row.name, right: right - 7 },
+      { label: 'شماره تماس', value: row.phone ? faDigits(row.phone) : 'ثبت نشده', right: left + columnWidth * 2 - 7 },
+      { label: 'آدرس', value: row.address || '—', right: left + columnWidth - 7 }
+    ];
+    fields.forEach(field => {
+      draw(page, regular, fitText(regular, field.label, 7, columnWidth - 14), field.right, y - 23, { size: 7, color: COLORS.formalMuted, align: 'right' });
+      draw(page, regular, fitText(regular, field.value || '—', 8, columnWidth - 14), field.right, y - 37, { size: 8, color: COLORS.text, align: 'right' });
+    });
+    line(page, left + columnWidth, bottom, left + columnWidth, y - 15, COLORS.line, 0.4);
+    line(page, left + columnWidth * 2, bottom, left + columnWidth * 2, y - 15, COLORS.line, 0.4);
   });
-  return y;
+  return top - rowHeight * 2 - 14;
+}
+function itemsTable(page, regular, bold, invoice, startY, rowOffset = 0, options = {}) {
+  const left = 28; const right = page.getWidth() - 28; const tableWidth = right - left;
+  const ratios = [0.06, 0.30, 0.09, 0.08, 0.14, 0.12, 0.21];
+  const columns = [
+    { key: 'row', label: 'ردیف', align: 'center' }, { key: 'name', label: 'نام کالا یا خدمات', align: 'right' },
+    { key: 'quantity', label: 'تعداد', align: 'center' }, { key: 'unit', label: 'واحد', align: 'center' },
+    { key: 'price', label: 'قیمت واحد', align: 'right' }, { key: 'discount', label: 'تخفیف', align: 'right' },
+    { key: 'total', label: 'جمع ردیف (تومان)', align: 'right' }
+  ];
+  let used = 0;
+  const positioned = columns.map((column, index) => {
+    const width = index === columns.length - 1 ? tableWidth - used : tableWidth * ratios[index];
+    used += width; const colRight = right - used + width; const colLeft = colRight - width;
+    return { ...column, width, left: colLeft, right: colRight };
+  });
+  let cursorY = startY;
+  const headerHeight = 24;
+  positioned.forEach(column => {
+    borderRect(page, column.left, cursorY - headerHeight, column.width, headerHeight, COLORS.formalHeader);
+    const value = fitText(bold, column.label, 8, column.width - 8);
+    draw(page, bold, value, column.align === 'center' ? column.left + column.width / 2 : column.right - 5, cursorY - 16, { size: 8, align: column.align });
+  });
+  cursorY -= headerHeight;
+  const rowHeight = 25;
+  invoice.items.forEach((item, index) => {
+    const rowY = cursorY - rowHeight;
+    const values = {
+      row: faDigits(rowOffset + index + 1), name: item.product_name,
+      quantity: faDigits(Number(item.quantity).toLocaleString('en-US')), unit: unitName(item.unit),
+      price: number(item.unit_price), discount: number(item.discount), total: number(item.line_total)
+    };
+    positioned.forEach(column => {
+      borderRect(page, column.left, rowY, column.width, rowHeight, index % 2 ? COLORS.paper : COLORS.formalTotal, COLORS.formalLine, 0.35);
+      const value = fitText(regular, values[column.key], column.key === 'name' ? 8 : 8.5, column.width - 8);
+      draw(page, regular, value, column.align === 'center' ? column.left + column.width / 2 : column.right - 5, rowY + 8, { size: column.key === 'name' ? 8 : 8.5, align: column.align, color: COLORS.text });
+    });
+    cursorY = rowY;
+  });
+  if (options.showTotal) {
+    const totalY = cursorY - rowHeight; const totalWidth = positioned[positioned.length - 1].width;
+    borderRect(page, left, totalY, tableWidth - totalWidth, rowHeight, COLORS.formalHeader, COLORS.formalLine, 0.45);
+    borderRect(page, right - totalWidth, totalY, totalWidth, rowHeight, COLORS.formalHeader, COLORS.formalLine, 0.45);
+    draw(page, bold, 'جمع ردیف‌ها', left + (tableWidth - totalWidth) / 2, totalY + 8, { size: 8.5, align: 'center' });
+    draw(page, bold, number(options.total || 0), right - 5, totalY + 8, { size: 8.5, align: 'right' });
+    cursorY = totalY;
+  }
+  return cursorY;
 }
 function totalsBox(page, regular, bold, invoice, y) {
-  const right = page.getWidth() - 42; const boxWidth = 250; const left = right - boxWidth;
+  const left = 28; const right = page.getWidth() - 28; const contentWidth = right - left; const height = 112;
+  const totalsWidth = contentWidth * 0.32; const signatureWidth = (contentWidth - totalsWidth) / 2;
+  const totalsLeft = left; const buyerLeft = left + totalsWidth; const sellerLeft = left + totalsWidth + signatureWidth;
+  borderRect(page, sellerLeft, y - height, signatureWidth, height, COLORS.paper);
+  borderRect(page, buyerLeft, y - height, signatureWidth, height, COLORS.paper);
+  borderRect(page, totalsLeft, y - height, totalsWidth, height, COLORS.paper);
+  draw(page, bold, 'مهر و امضای فروشنده', sellerLeft + signatureWidth / 2, y - 15, { size: 9, align: 'center' });
+  draw(page, bold, 'مهر و امضای خریدار', buyerLeft + signatureWidth / 2, y - 15, { size: 9, align: 'center' });
+  line(page, sellerLeft, y - 27, sellerLeft + signatureWidth, y - 27, COLORS.formalLine, 0.45);
+  line(page, buyerLeft, y - 27, buyerLeft + signatureWidth, y - 27, COLORS.formalLine, 0.45);
   const rows = [
-    ['جمع محصولات (تومان)', number(invoice.subtotal)],
-    ['تخفیف (تومان)', number(invoice.discount)],
-    ['هزینه حمل (تومان)', number(invoice.shipping)],
-    ['مبلغ نهایی (تومان)', number(invoice.total)],
-    ['پرداخت‌شده (تومان)', number(invoice.paid)],
-    ['مانده حساب (تومان)', number(invoice.balance)]
+    ['جمع محصولات', number(invoice.subtotal)], ['تخفیف', number(invoice.discount)],
+    ['هزینه حمل', number(invoice.shipping)], ['مبلغ نهایی', number(invoice.total)],
+    ['پرداخت‌شده', number(invoice.paid)], ['مانده حساب', number(invoice.balance)]
   ];
-  let cursor = y - 8;
-  rect(page, left, cursor - 142, boxWidth, 154, COLORS.cream);
   rows.forEach(([label, value], index) => {
-    const rowY = cursor - index * 23;
-    if (index === 3) line(page, left + 12, rowY + 17, right - 12, rowY + 17, COLORS.gold, 1);
-    draw(page, index >= 3 ? bold : regular, label, right - 14, rowY, { size: index >= 3 ? 10 : 9, align: 'right', color: index === 5 && invoice.balance > 0 ? COLORS.red : COLORS.text });
-    draw(page, index >= 3 ? bold : regular, value, left + 14, rowY, { size: index >= 3 ? 10 : 9, color: index === 5 && invoice.balance > 0 ? COLORS.red : COLORS.text });
+    const rowY = y - 14 - index * 16;
+    if (index === 3) line(page, totalsLeft + 6, rowY + 12, totalsLeft + totalsWidth - 6, rowY + 12, COLORS.formalLine, 0.55);
+    draw(page, index >= 3 ? bold : regular, label, totalsLeft + totalsWidth - 7, rowY, { size: 8, align: 'right', color: COLORS.text });
+    draw(page, index >= 3 ? bold : regular, value, totalsLeft + 7, rowY, { size: 8, color: COLORS.text });
   });
-  return cursor - 160;
+  return y - height;
 }
+function invoiceFooter(page, regular, invoice, settings, pageNumber, pageCount, includeNotes = true) {
+  const left = 28; const right = page.getWidth() - 28;
+  line(page, left, 58, right, 58, COLORS.formalLine, 0.55);
+  const noteParts = includeNotes ? [invoice.notes, invoice.status === 'void' && invoice.void_reason ? `دلیل ابطال: ${invoice.void_reason}` : ''].filter(Boolean) : [];
+  if (noteParts.length) {
+    const notes = wrap(regular, noteParts.join(' — '), 8, page.getWidth() - 210).slice(0, 2);
+    notes.forEach((note, index) => draw(page, regular, note, right, 45 - index * 10, { size: 8, color: COLORS.formalMuted, align: 'right' }));
+  }
+  draw(page, regular, settings.store_name || 'CHAW COFFEE', left, 23, { size: 8, color: COLORS.formalMuted });
+  draw(page, regular, `صفحه ${faDigits(pageNumber)} از ${faDigits(pageCount)}`, right, 23, { size: 8, color: COLORS.formalMuted, align: 'right' });
+}
+
 function footer(page, regular, invoice, settings) {
   const y = 70;
   line(page, 42, y + 25, page.getWidth() - 42, y + 25, COLORS.line);
@@ -220,41 +271,58 @@ function footer(page, regular, invoice, settings) {
   draw(page, regular, 'Simple. Fast. Accurate.', page.getWidth() / 2, 18, { size: 8, color: COLORS.muted, align: 'center' });
 }
 
+function invoicePaperLayout(settings = {}) {
+  const size = String(settings.invoice_page_size || 'A4').toUpperCase() === 'A5' ? 'A5' : 'A4';
+  const orientation = settings.invoice_orientation === 'portrait' ? 'portrait' : 'landscape';
+  const output = size === 'A4'
+    ? (orientation === 'landscape' ? [841.89, 595.28] : [595.28, 841.89])
+    : (orientation === 'landscape' ? [595.28, 419.53] : [419.53, 595.28]);
+  // Draw on a canonical A4 canvas, then scale the completed page for A5.
+  const canonical = orientation === 'landscape' ? [841.89, 595.28] : [595.28, 841.89];
+  return {
+    size, orientation, output, canonical,
+    firstRows: orientation === 'landscape' ? 6 : 16,
+    continuationRows: orientation === 'landscape' ? 11 : 20
+  };
+}
+function invoiceItemChunks(items, layout) {
+  if (items.length <= layout.firstRows) return [items];
+  const chunks = [items.slice(0, layout.firstRows)];
+  for (let index = layout.firstRows; index < items.length; index += layout.continuationRows) chunks.push(items.slice(index, index + layout.continuationRows));
+  return chunks;
+}
 async function generateInvoicePdf(invoice, settings = {}) {
   const { doc, regular, bold } = await makeDocument(`فاکتور ${invoice.invoice_number}`);
   const allItems = invoice.items || [];
-  // Keep the first page compact for customer/totals context and use the full
-  // continuation page for larger invoices. Every page remains real A4 PDF.
-  const chunks = [];
-  if (allItems.length <= 7) chunks.push(allItems);
-  else {
-    chunks.push(allItems.slice(0, 7));
-    for (let index = 7; index < allItems.length; index += 12) chunks.push(allItems.slice(index, index + 12));
-  }
+  const layout = invoicePaperLayout(settings);
+  const chunks = invoiceItemChunks(allItems, layout);
+  const lineTotal = allItems.reduce((sum, item) => sum + Number(item.line_total || 0), 0);
   let rowOffset = 0;
   chunks.forEach((items, pageIndex) => {
-    const page = doc.addPage([595.28, 841.89]);
+    const page = doc.addPage(layout.canonical);
+    const w = page.getWidth(); const h = page.getHeight();
+    borderRect(page, 18, 18, w - 36, h - 36, COLORS.paper, COLORS.formalLine, 0.55);
+    const subtitle = invoice.status === 'void' ? 'فاکتور ابطال‌شده' : invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : 'فاکتور فروش';
     let tableStart;
     if (pageIndex === 0) {
-      header(page, regular, bold, settings, invoice, invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : 'فاکتور فروش');
-      invoiceMeta(page, regular, bold, invoice, settings);
-      customerBox(page, regular, bold, invoice);
-      tableStart = page.getHeight() - 310;
+      formalHeader(page, regular, bold, settings, invoice, subtitle);
+      tableStart = formalParties(page, regular, bold, invoice, settings);
     } else {
-      rect(page, 0, page.getHeight() - 70, page.getWidth(), 70, COLORS.espresso);
-      logo(page, 60, page.getHeight() - 35, .65);
-      draw(page, bold, settings.store_name || 'CHAW COFFEE', page.getWidth() - 42, page.getHeight() - 32, { size: 16, color: COLORS.paper, align: 'right' });
-      draw(page, regular, `ادامه فاکتور ${invoice.invoice_number}`, 110, page.getHeight() - 32, { size: 10, color: COLORS.gold });
-      draw(page, regular, invoice.customer_company || invoice.customer_name, page.getWidth() - 42, page.getHeight() - 53, { size: 9, color: COLORS.cream, align: 'right' });
-      tableStart = page.getHeight() - 100;
+      formalHeader(page, regular, bold, settings, invoice, `ادامه ${subtitle}`);
+      tableStart = h - 72;
     }
-    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart, rowOffset);
-    rowOffset += items.length;
     const isLast = pageIndex === chunks.length - 1;
-    if (isLast) totalsBox(page, regular, bold, invoice, Math.min(tableEnd - 18, 440));
-    else draw(page, regular, 'ادامه ردیف‌های فاکتور در صفحه بعد', page.getWidth() - 42, 180, { size: 9, color: COLORS.muted, align: 'right' });
-    footer(page, regular, invoice, settings);
-    draw(page, regular, `صدور از سیستم CHAW COFFEE • ${faDigits(new Date().toISOString().slice(0, 10))}`, 42, 42, { size: 7.5, color: COLORS.muted });
+    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart, rowOffset, { showTotal: isLast, total: lineTotal });
+    rowOffset += items.length;
+    if (isLast) totalsBox(page, regular, bold, invoice, Math.max(74, tableEnd - 10));
+    else draw(page, regular, 'ادامه ردیف‌های فاکتور در صفحه بعد', w - 28, 70, { size: 8, color: COLORS.formalMuted, align: 'right' });
+    invoiceFooter(page, regular, invoice, settings, pageIndex + 1, chunks.length, isLast);
+    const [outputWidth, outputHeight] = layout.output;
+    const [canonicalWidth, canonicalHeight] = layout.canonical;
+    if (outputWidth !== canonicalWidth || outputHeight !== canonicalHeight) {
+      page.scaleContent(outputWidth / canonicalWidth, outputHeight / canonicalHeight);
+      page.setSize(outputWidth, outputHeight);
+    }
   });
   return Buffer.from(await doc.save());
 }

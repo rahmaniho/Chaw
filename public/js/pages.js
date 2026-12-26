@@ -1,13 +1,40 @@
 import {
-  state, $, $$, api, apiBlob, downloadFile, escapeHtml, faDigits, formatNumber, money, formatDate, isLocalMode, shareUrl,
-  todayJalali, toast, openModal, confirmAction, copyText, statusBadge, emptyState, pageHeader,
+  state, $, $$, api, downloadFile, escapeHtml, faDigits, formatNumber, money, formatDate,
+  todayJalali, toast, openModal, confirmAction, statusBadge, emptyState, pageHeader,
   loadingState, errorState, debounce, unitLabel, saleTypeLabel, paymentTypeLabel, methodLabel,
-  icon, logoMark
+  icon, logoMark, openInvoiceShare
 } from './core.js';
 import { getCommittedTheme, getTheme, resolveTheme, themeDefinition, THEME_ID, previewTheme, commitTheme, restoreThemePreview } from './theme.js';
 
 const go = hash => { location.hash = hash; };
 const refresh = () => window.dispatchEvent(new CustomEvent('chaw:refresh'));
+function invoicePaper(settings = {}) {
+  const size = String(settings.invoice_page_size || 'A4').toUpperCase() === 'A5' ? 'A5' : 'A4';
+  const orientation = settings.invoice_orientation === 'portrait' ? 'portrait' : 'landscape';
+  const width = size === 'A4' ? (orientation === 'landscape' ? 297 : 210) : (orientation === 'landscape' ? 210 : 148);
+  const height = size === 'A4' ? (orientation === 'landscape' ? 210 : 297) : (orientation === 'landscape' ? 148 : 210);
+  // A5 is rendered from the same canonical layout as A4, scaled for print/PDF.
+  const scale = size === 'A5' ? 0.705 : 1;
+  return { size, orientation, width, height, scale };
+}
+function invoiceItemChunks(items, settings = {}) {
+  const { orientation } = invoicePaper(settings);
+  const first = orientation === 'landscape' ? 6 : 16;
+  const continuation = orientation === 'landscape' ? 11 : 20;
+  if (items.length <= first) return [items];
+  const chunks = [items.slice(0, first)];
+  for (let index = first; index < items.length; index += continuation) chunks.push(items.slice(index, index + continuation));
+  return chunks;
+}
+const setInvoicePrintPage = (enabled, settings = {}) => {
+  const current = document.querySelector('#invoice-print-page-style');
+  if (!enabled) { current?.remove(); return; }
+  const style = current || document.createElement('style');
+  style.id = 'invoice-print-page-style';
+  const paper = invoicePaper(settings);
+  style.textContent = `@page { size: ${paper.size} ${paper.orientation}; margin: ${(10 * paper.scale).toFixed(2)}mm; }`;
+  if (!current) document.head.appendChild(style);
+};
 const moneyCell = value => `<span class="num">${money(value)}</span>`;
 const dateCell = value => `<span>${formatDate(value)}</span>`;
 const actions = (items) => `<div class="actions">${items.join('')}</div>`;
@@ -155,7 +182,7 @@ export async function renderInvoices(page) {
   page.innerHTML = loadingState(); let invoices = await api('/api/invoices');
   page.innerHTML = `${pageHeader('فاکتورها', 'صدور، ویرایش، برگشت و ارسال اسناد فروش', `<a class="button primary" href="#/invoice/new">${icon('plus', 17)} فاکتور جدید</a>`)}<div class="toolbar"><div class="search-box">${icon('search', 18)}<input id="invoice-search" placeholder="جستجوی شماره فاکتور یا مشتری…"></div><select class="select-inline" id="invoice-status"><option value="">همه وضعیت‌ها</option><option value="issued">ثبت‌شده</option><option value="draft">پیش‌نویس</option><option value="void">ابطال‌شده</option></select><select class="select-inline" id="invoice-type"><option value="">همه فروش‌ها</option><option value="wholesale">عمده</option><option value="retail">خرده</option></select><span class="spacer"></span><span class="muted small">${formatNumber(invoices.length)} سند</span></div><section class="card" id="invoices-card"></section>`;
   const card = $('#invoices-card', page); let current = invoices;
-  const draw = rows => { card.innerHTML = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شماره فاکتور</th><th>مشتری</th><th>تاریخ</th><th>نوع فروش</th><th>مبلغ نهایی</th><th>مانده</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows.map(invoice => `<tr><td><a class="row-title" href="#/invoice/${invoice.id}">${escapeHtml(invoice.invoice_number)}</a><div class="row-sub">${invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : ''}</div></td><td>${escapeHtml(invoice.customer_company || invoice.customer_name)}</td><td>${formatDate(invoice.invoice_date)}</td><td><span class="tag">${saleTypeLabel(invoice.sale_type)}</span></td><td>${moneyCell(invoice.total)}</td><td><span class="${invoice.balance > 0 ? 'red-text' : 'green-text'}">${money(invoice.balance)}</span></td><td>${statusBadge(invoice.status)}</td><td>${actions([iconAction('eye','مشاهده','view-invoice',invoice.id),iconAction('edit','ویرایش','edit-invoice',invoice.id),iconAction('pdf','دریافت PDF','pdf-invoice',invoice.id),iconAction('copy','کپی فاکتور','copy-invoice',invoice.id),iconAction('share','کپی لینک اختصاصی','share-invoice',invoice.id)])}</td></tr>`).join('')}</tbody></table></div>` : emptyState('فاکتوری پیدا نشد', 'فیلترها را تغییر دهید یا اولین فاکتور را صادر کنید.', '<a class="button primary small" href="#/invoice/new">صدور فاکتور</a>'); };
+  const draw = rows => { card.innerHTML = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شماره فاکتور</th><th>مشتری</th><th>تاریخ</th><th>نوع فروش</th><th>مبلغ نهایی</th><th>مانده</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows.map(invoice => `<tr><td><a class="row-title" href="#/invoice/${invoice.id}">${escapeHtml(invoice.invoice_number)}</a><div class="row-sub">${invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : ''}</div></td><td>${escapeHtml(invoice.customer_company || invoice.customer_name)}</td><td>${formatDate(invoice.invoice_date)}</td><td><span class="tag">${saleTypeLabel(invoice.sale_type)}</span></td><td>${moneyCell(invoice.total)}</td><td><span class="${invoice.balance > 0 ? 'red-text' : 'green-text'}">${money(invoice.balance)}</span></td><td>${statusBadge(invoice.status)}</td><td>${actions([iconAction('eye','مشاهده','view-invoice',invoice.id),iconAction('edit','ویرایش','edit-invoice',invoice.id),iconAction('pdf','دریافت PDF','pdf-invoice',invoice.id),iconAction('copy','کپی فاکتور','copy-invoice',invoice.id),iconAction('share','ارسال PDF','share-invoice',invoice.id)])}</td></tr>`).join('')}</tbody></table></div>` : emptyState('فاکتوری پیدا نشد', 'فیلترها را تغییر دهید یا اولین فاکتور را صادر کنید.', '<a class="button primary small" href="#/invoice/new">صدور فاکتور</a>'); };
   draw(current);
   const load = debounce(async () => { const params = new URLSearchParams(); if ($('#invoice-search', page).value) params.set('q', $('#invoice-search', page).value); if ($('#invoice-status', page).value) params.set('status', $('#invoice-status', page).value); if ($('#invoice-type', page).value) params.set('sale_type', $('#invoice-type', page).value); current = await api(`/api/invoices?${params}`); draw(current); }, 250);
   ['#invoice-search','#invoice-status','#invoice-type'].forEach(selector => { const element = $(selector, page); element.addEventListener(selector === '#invoice-search' ? 'input' : 'change', load); });
@@ -163,7 +190,11 @@ export async function renderInvoices(page) {
     'view-invoice': id => go(`#/invoice/${id}`), 'edit-invoice': id => go(`#/invoice/${id}/edit`),
     'pdf-invoice': async id => { await downloadFile(`/api/invoices/${id}/pdf?download=1`, `invoice-${id}.pdf`); toast('PDF واقعی فاکتور دانلود شد.'); },
     'copy-invoice': async id => { const copy = await api(`/api/invoices/${id}/copy`, { method: 'POST', body: {} }); toast('کپی پیش‌فاکتور ساخته شد.'); go(`#/invoice/${copy.id}/edit`); },
-    'share-invoice': async id => { const invoice = current.find(item => String(item.id) === String(id)); if (invoice) await copyText(shareUrl(invoice)); }
+    'share-invoice': async (id, button) => {
+      if (!current.some(item => String(item.id) === String(id))) return;
+      try { const invoice = await api(`/api/invoices/${id}`); await openInvoiceShare(invoice, { button }); }
+      catch (error) { toast(error.message, 'error'); }
+    }
   });
 }
 
@@ -250,15 +281,51 @@ export async function renderInvoiceForm(page, id = null) {
   updateTotals(); renderPicker();
 }
 
-function invoicePreview(invoice) {
-  return `<div class="invoice-preview"><div class="invoice-preview-head"><div><strong>CHAW COFFEE</strong><div style="color:var(--gold-soft);font-size:10px;margin-top:3px">حسابداری فروش قهوه</div></div><span>${invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : 'فاکتور فروش'}</span></div><div class="invoice-preview-body"><div class="public-meta"><div><small>شماره فاکتور</small><strong class="num">${escapeHtml(invoice.invoice_number)}</strong></div><div><small>تاریخ شمسی</small><strong>${formatDate(invoice.invoice_date)}</strong></div></div><div class="preview-customer"><strong>${escapeHtml(invoice.customer_company || invoice.customer_name)}</strong><small>${escapeHtml(invoice.customer_name)} · ${escapeHtml(invoice.customer_phone ? faDigits(invoice.customer_phone) : 'بدون تلفن')}</small></div><div class="table-wrap"><table class="preview-table"><thead><tr><th>محصول</th><th>مقدار</th><th>قیمت واحد</th><th>مبلغ</th></tr></thead><tbody>${invoice.items.map(item => `<tr><td>${escapeHtml(item.product_name)}</td><td class="num">${formatNumber(item.quantity)} ${unitLabel(item.unit)}</td><td class="num">${formatNumber(item.unit_price)}</td><td class="num">${formatNumber(item.line_total)}</td></tr>`).join('')}</tbody></table></div><div class="preview-totals"><div class="summary-line"><span>جمع محصولات</span><strong>${money(invoice.subtotal)}</strong></div><div class="summary-line"><span>تخفیف</span><strong>${money(invoice.discount)}</strong></div><div class="summary-line"><span>هزینه حمل</span><strong>${money(invoice.shipping)}</strong></div><div class="summary-line total"><span>مبلغ نهایی</span><strong>${money(invoice.total)}</strong></div><div class="summary-line"><span>پرداخت‌شده</span><strong>${money(invoice.paid)}</strong></div><div class="summary-line balance"><span>مانده حساب</span><strong>${money(invoice.balance)}</strong></div></div>${invoice.notes ? `<p class="small muted" style="margin-top:15px">توضیحات: ${escapeHtml(invoice.notes)}</p>` : ''}</div></div>`;
+function invoicePreviewPage(invoice, store, items, pageIndex, pageCount, rowOffset) {
+  const isFirst = pageIndex === 0; const isLast = pageIndex === pageCount - 1;
+  const documentType = invoice.status === 'void' ? 'فاکتور ابطال‌شده' : invoice.kind === 'return' ? 'برگشت از فروش' : invoice.is_proforma ? 'پیش‌فاکتور' : 'فاکتور فروش';
+  const lineTotal = (invoice.items || []).reduce((sum, item) => sum + Number(item.line_total || 0), 0);
+  const documentNotes = [invoice.notes, invoice.status === 'void' && invoice.void_reason ? `دلیل ابطال: ${invoice.void_reason}` : ''].filter(Boolean).join(' — ');
+  const partyFields = (name, phone, address, nameLabel = 'نام / شرکت') => `<div class="invoice-party-fields"><div><small>${nameLabel}</small><strong>${escapeHtml(name || '—')}</strong></div><div><small>شماره تماس</small><strong class="num">${escapeHtml(phone ? faDigits(phone) : 'ثبت نشده')}</strong></div><div><small>آدرس</small><strong>${escapeHtml(address || '—')}</strong></div></div>`;
+  return `<div class="invoice-document ${isFirst ? 'invoice-document-first' : 'invoice-document-continuation'}">
+    <header class="invoice-preview-head invoice-doc-head"><div class="invoice-doc-brand"><strong>${escapeHtml(store.store_name)}</strong><span>${escapeHtml(store.store_title)}</span></div><div class="invoice-doc-title"><h2>${escapeHtml(isFirst ? documentType : `ادامه ${documentType}`)}</h2><span>${invoice.status === 'void' ? 'سند ابطال‌شده' : 'سند فروش'}</span></div><div class="invoice-doc-meta"><div><small>شماره فاکتور</small><strong class="num">${escapeHtml(invoice.invoice_number)}</strong></div><div><small>تاریخ شمسی</small><strong>${formatDate(invoice.invoice_date)}</strong></div></div></header>
+    ${isFirst ? `<section class="invoice-parties"><div class="invoice-party invoice-seller"><h3>فروشنده</h3>${partyFields(store.store_name, store.store_phone, store.store_address, 'نام / فروشگاه')}</div><div class="invoice-party invoice-buyer"><h3>خریدار</h3>${partyFields(invoice.customer_company ? `${invoice.customer_name} — ${invoice.customer_company}` : invoice.customer_name, invoice.customer_phone, invoice.customer_address)}</div></section>` : ''}
+    <div class="table-wrap invoice-items-wrap"><table class="preview-table invoice-items-table"><thead><tr><th>ردیف</th><th>نام کالا یا خدمات</th><th>تعداد</th><th>واحد</th><th>قیمت واحد</th><th>تخفیف</th><th>جمع ردیف (تومان)</th></tr></thead><tbody>${items.map((item, index) => `<tr><td>${faDigits(rowOffset + index + 1)}</td><td>${escapeHtml(item.product_name)}</td><td class="num">${formatNumber(item.quantity)}</td><td>${unitLabel(item.unit)}</td><td class="num">${formatNumber(item.unit_price)}</td><td class="num">${formatNumber(item.discount)}</td><td class="num">${formatNumber(item.line_total)}</td></tr>`).join('')}${isLast ? `<tr class="invoice-table-total"><td colspan="6">جمع ردیف‌ها</td><td class="num">${formatNumber(lineTotal)}</td></tr>` : ''}</tbody></table></div>
+    ${isLast && documentNotes ? `<div class="invoice-notes"><strong>توضیحات:</strong> ${escapeHtml(documentNotes)}</div>` : ''}
+    ${isLast ? `<section class="invoice-bottom"><div class="invoice-signature invoice-seller-sign"><span>مهر و امضای فروشنده</span><div></div></div><div class="invoice-signature invoice-buyer-sign"><span>مهر و امضای خریدار</span><div></div></div><div class="invoice-totals"><div class="summary-line"><span>جمع محصولات</span><strong>${money(invoice.subtotal)}</strong></div><div class="summary-line"><span>تخفیف</span><strong>${money(invoice.discount)}</strong></div><div class="summary-line"><span>هزینه حمل</span><strong>${money(invoice.shipping)}</strong></div><div class="summary-line total"><span>مبلغ نهایی</span><strong>${money(invoice.total)}</strong></div><div class="summary-line"><span>پرداخت‌شده</span><strong>${money(invoice.paid)}</strong></div><div class="summary-line balance"><span>مانده حساب</span><strong>${money(invoice.balance)}</strong></div></div></section>` : '<div class="invoice-continuation-note">ادامه ردیف‌های فاکتور در صفحه بعد</div>'}
+    <footer class="invoice-doc-footer"><span>${escapeHtml(store.store_name)}</span><span>صفحه ${faDigits(pageIndex + 1)} از ${faDigits(pageCount)}</span></footer>
+  </div>`;
+}
+function invoicePreview(invoice, settings = {}) {
+  const store = {
+    store_name: 'CHAW COFFEE', store_title: 'حسابداری فروش قهوه', store_phone: '', store_address: '',
+    ...(invoice.store_settings || {}), ...settings
+  };
+  const paper = invoicePaper(settings);
+  const items = invoice.items || [];
+  const chunks = invoiceItemChunks(items, settings);
+  let rowOffset = 0;
+  const pages = chunks.map((chunk, index) => {
+    const page = invoicePreviewPage(invoice, store, chunk, index, chunks.length, rowOffset);
+    rowOffset += chunk.length; return page;
+  });
+  const paperStyle = `--invoice-zoom:${paper.scale};--invoice-paper-width:${paper.width}mm;--invoice-paper-height:${paper.height}mm`;
+  return `<div class="invoice-preview formal-invoice invoice-paper-${paper.size.toLowerCase()} invoice-orientation-${paper.orientation}" data-page-size="${paper.size}" data-page-orientation="${paper.orientation}" style="${paperStyle}" dir="rtl">${pages.join('')}</div>`;
 }
 export async function renderInvoiceDetail(page, id) {
   page.innerHTML = loadingState(); const invoice = await api(`/api/invoices/${id}`);
-  page.innerHTML = `${pageHeader(invoice.invoice_number, `${invoice.customer_company || invoice.customer_name} · ${formatDate(invoice.invoice_date)}`, statusBadge(invoice.status))}<div class="action-bar"><button class="button primary" id="invoice-pdf">${icon('pdf', 17)} دریافت PDF</button><button class="button secondary" id="invoice-share">${icon('share', 17)} لینک اختصاصی</button><button class="button secondary" id="invoice-sms">${icon('sms', 17)} ارسال پیامک</button>${invoice.status !== 'void' ? `<a class="button ghost" href="#/invoice/${id}/edit">${icon('edit', 16)} ویرایش</a><button class="button ghost" id="invoice-copy">${icon('copy', 16)} کپی</button><button class="button ghost" id="invoice-return">${icon('return', 16)} برگشت از فروش</button><button class="button danger-soft" id="invoice-void">${icon('trash', 16)} ابطال</button>` : ''}</div><div class="invoice-layout"><div>${invoicePreview(invoice)}</div><aside class="card"><div class="card-header"><div><h2>عملیات سند</h2><p>همه تغییرات در سابقه ثبت می‌شوند</p></div></div><div class="setting-row"><div><label>وضعیت پرداخت</label><small>${invoice.balance <= 0 ? 'تسویه کامل' : 'پرداخت جزئی یا نسیه'}</small></div><span class="badge ${invoice.balance <= 0 ? 'issued' : 'draft'}">${invoice.balance <= 0 ? 'تسویه' : 'مانده'}</span></div><div class="setting-row"><div><label>لینک مشتری</label><small>مشاهده امن فاکتور بدون ورود</small></div><button class="button secondary small" id="invoice-share-2">کپی لینک</button></div><div class="setting-row"><div><label>بهای تمام‌شده</label><small>${money(invoice.cost_total)}</small></div></div><div class="setting-row"><div><label>سود ناخالص</label><small>${money(invoice.total - invoice.cost_total)}</small></div></div>${invoice.status === 'void' ? `<p class="small red-text" style="margin-top:15px">دلیل ابطال: ${escapeHtml(invoice.void_reason || 'ثبت نشده')}</p>` : ''}</aside></div>`;
-  const share = () => copyText(shareUrl(invoice)); $('#invoice-share', page).onclick = share; $('#invoice-share-2', page).onclick = share;
-  $('#invoice-pdf', page).onclick = async () => { await downloadFile(`/api/invoices/${id}/pdf?download=1`, `invoice-${invoice.invoice_number}.pdf`); toast('PDF فارسی آماده دانلود است.'); };
-  $('#invoice-sms', page).onclick = async () => { try { await api(`/api/invoices/${id}/sms`, { method: 'POST', body: {} }); toast('پیامک ارسال شد.'); } catch (error) { toast(error.message, 'error'); } };
+  const invoiceSettings = state.meta?.settings || invoice.store_settings || {};
+  setInvoicePrintPage(true, invoiceSettings);
+  page.innerHTML = `${pageHeader(invoice.invoice_number, `${invoice.customer_company || invoice.customer_name} · ${formatDate(invoice.invoice_date)}`, statusBadge(invoice.status))}<div class="action-bar"><button class="button primary" id="invoice-share">${icon('share', 17)} ارسال / اشتراک PDF</button><button class="button secondary" id="invoice-pdf">${icon('pdf', 17)} دانلود PDF</button><button class="button secondary" id="invoice-sms">${icon('sms', 17)} ارسال لینک با پیامک</button>${invoice.status !== 'void' ? `<a class="button ghost" href="#/invoice/${id}/edit">${icon('edit', 16)} ویرایش</a><button class="button ghost" id="invoice-copy">${icon('copy', 16)} کپی</button><button class="button ghost" id="invoice-return">${icon('return', 16)} برگشت از فروش</button><button class="button danger-soft" id="invoice-void">${icon('trash', 16)} ابطال</button>` : ''}</div><div class="invoice-layout"><div>${invoicePreview(invoice, invoiceSettings)}</div><aside class="card"><div class="card-header"><div><h2>عملیات سند</h2><p>همه تغییرات در سابقه ثبت می‌شوند</p></div></div><div class="setting-row"><div><label>وضعیت پرداخت</label><small>${invoice.balance <= 0 ? 'تسویه کامل' : 'پرداخت جزئی یا نسیه'}</small></div><span class="badge ${invoice.balance <= 0 ? 'issued' : 'draft'}">${invoice.balance <= 0 ? 'تسویه' : 'مانده'}</span></div><div class="setting-row"><div><label>لینک مشتری</label><small>مشاهده امن فاکتور بدون ورود</small></div><button class="button secondary small" id="invoice-share-2">اشتراک PDF</button></div><div class="setting-row"><div><label>بهای تمام‌شده</label><small>${money(invoice.cost_total)}</small></div></div><div class="setting-row"><div><label>سود ناخالص</label><small>${money(invoice.total - invoice.cost_total)}</small></div></div>${invoice.status === 'void' ? `<p class="small red-text" style="margin-top:15px">دلیل ابطال: ${escapeHtml(invoice.void_reason || 'ثبت نشده')}</p>` : ''}</aside></div>`;
+  const share = event => openInvoiceShare(invoice, { button: event.currentTarget });
+  $('#invoice-share', page).onclick = share; $('#invoice-share-2', page).onclick = share;
+  $('#invoice-pdf', page).onclick = async () => { try { await downloadFile(`/api/invoices/${id}/pdf?download=1`, `invoice-${invoice.invoice_number}.pdf`); toast('PDF فارسی آماده دانلود است.'); } catch (error) { toast(error.message, 'error'); } };
+  $('#invoice-sms', page).onclick = async () => {
+    try {
+      await api(`/api/invoices/${id}/sms`, { method: 'POST', body: {} });
+      toast('پیامک با لینک فاکتور ارسال شد؛ پیوست PDF ندارد.', 'info');
+    } catch (error) { toast(error.message, 'error'); }
+  };
   $('#invoice-copy', page)?.addEventListener('click', async () => { const copy = await api(`/api/invoices/${id}/copy`, { method: 'POST', body: {} }); toast('کپی پیش‌فاکتور ساخته شد.'); go(`#/invoice/${copy.id}/edit`); });
   $('#invoice-return', page)?.addEventListener('click', () => openReturnModal(invoice)); $('#invoice-void', page)?.addEventListener('click', () => openVoidModal(invoice));
 }
@@ -336,11 +403,36 @@ export async function renderSuppliers(page) {
 
 // ---------- Settings, security and backup ----------
 export async function renderSettings(page) {
-  page.innerHTML = loadingState(); const [settings, suppliers] = await Promise.all([api('/api/settings'), api('/api/suppliers')]);
+  page.innerHTML = loadingState();
+  const [settings, suppliers, invoices] = await Promise.all([api('/api/settings'), api('/api/suppliers'), api('/api/invoices')]);
+  let previewInvoice = null;
+  if (invoices.length) {
+    try { previewInvoice = await api(`/api/invoices/${invoices[0].id}`); } catch (_) { /* use the sample below */ }
+  }
+  if (!previewInvoice) previewInvoice = {
+    id: 0, invoice_number: 'PREVIEW-0001', invoice_date: new Date().toISOString().slice(0, 10),
+    customer_name: 'مشتری نمونه', customer_company: '', customer_phone: '', customer_address: '',
+    items: Array.from({ length: 3 }, (_, index) => ({ product_name: `قهوه نمونه ${index + 1}`, quantity: 1, unit: 'kg', unit_price: 1000, discount: 0, line_total: 1000 })),
+    notes: '', status: 'issued', kind: 'sale', is_proforma: false, sale_type: 'wholesale',
+    subtotal: 3000, discount: 0, shipping: 0, total: 3000, paid: 0, balance: 3000, cost_total: 1500
+  };
   const selectedTheme = resolveTheme(settings.theme);
+  const pageSize = String(settings.invoice_page_size || 'A4').toUpperCase() === 'A5' ? 'A5' : 'A4';
+  const pageOrientation = settings.invoice_orientation === 'portrait' ? 'portrait' : 'landscape';
   page.innerHTML = `${pageHeader('تنظیمات CHAW COFFEE', 'اطلاعات فروشگاه، فاکتور، پیامک، ظاهر و پشتیبان‌گیری', `<button class="button secondary" id="change-password">${icon('settings', 16)} تغییر رمز عبور</button>`)}<div class="settings-grid"><div>
   <form class="card settings-section" id="store-settings"><h3>اطلاعات فروشگاه</h3><p>این اطلاعات در سربرگ فاکتور PDF و لینک مشتری استفاده می‌شود.</p><div class="form-grid"><div class="field"><label>نام فروشگاه</label><input name="store_name" value="${escapeHtml(settings.store_name)}"></div><div class="field"><label>عنوان فارسی</label><input name="store_title" value="${escapeHtml(settings.store_title)}"></div><div class="field"><label>شماره تماس</label><input name="store_phone" value="${escapeHtml(settings.store_phone)}" dir="ltr"></div><div class="field"><label>آدرس</label><input name="store_address" value="${escapeHtml(settings.store_address)}"></div><div class="field full"><label>شعار / سربرگ</label><input name="store_header" value="${escapeHtml(settings.store_header)}" dir="ltr"></div><div class="field"><label>پیشوند شماره فاکتور</label><input name="invoice_prefix" value="${escapeHtml(settings.invoice_prefix)}" dir="ltr"></div><div class="field"><label>واحد پول</label><select name="currency"><option value="TOMAN" selected>تومان</option></select></div></div><button class="button primary" type="submit">${icon('check', 16)} ذخیره اطلاعات فروشگاه</button></form>
-  <form class="card settings-section" id="invoice-settings"><h3>فاکتور و انبار</h3><p>قوانین پیش‌فرض عملیات روزانه فروشگاه</p><div class="setting-row"><div><label>اجازه فروش با موجودی منفی</label><small>در صورت خاموش بودن، فروش با موجودی ناکافی خطا می‌دهد.</small></div><label class="switch"><input type="checkbox" name="allow_negative_stock" ${settings.allow_negative_stock ? 'checked' : ''}><span></span></label></div><div class="setting-row"><div><label>هشدار کمبود موجودی</label><small>نمایش محصولات در داشبورد و انبار</small></div><label class="switch"><input type="checkbox" name="low_stock_alerts" ${settings.low_stock_alerts ? 'checked' : ''}><span></span></label></div><button class="button primary" type="submit">${icon('check', 16)} ذخیره تنظیمات فاکتور</button></form>
+  <form class="card settings-section" id="invoice-settings">
+    <h3>فاکتور و انبار</h3><p>قوانین پیش‌فرض عملیات روزانه و اندازه صفحه فاکتور</p>
+    <div class="setting-row"><div><label>اجازه فروش با موجودی منفی</label><small>در صورت خاموش بودن، فروش با موجودی ناکافی خطا می‌دهد.</small></div><label class="switch"><input type="checkbox" name="allow_negative_stock" ${settings.allow_negative_stock ? 'checked' : ''}><span></span></label></div>
+    <div class="setting-row"><div><label>هشدار کمبود موجودی</label><small>نمایش محصولات در داشبورد و انبار</small></div><label class="switch"><input type="checkbox" name="low_stock_alerts" ${settings.low_stock_alerts ? 'checked' : ''}><span></span></label></div>
+    <div class="form-grid invoice-paper-options">
+      <div class="field"><label for="invoice-page-size">اندازه صفحه فاکتور</label><select id="invoice-page-size" name="invoice_page_size"><option value="A4" ${pageSize === 'A4' ? 'selected' : ''}>A4</option><option value="A5" ${pageSize === 'A5' ? 'selected' : ''}>A5</option></select></div>
+      <div class="field"><label for="invoice-page-orientation">جهت صفحه</label><select id="invoice-page-orientation" name="invoice_orientation"><option value="portrait" ${pageOrientation === 'portrait' ? 'selected' : ''}>عمودی</option><option value="landscape" ${pageOrientation === 'landscape' ? 'selected' : ''}>افقی</option></select></div>
+    </div>
+    <div class="invoice-paper-preview-head"><div><h4>پیش‌نمایش فاکتور</h4><p>تغییر گزینه‌ها بلافاصله روی این پیش‌نمایش اعمال می‌شود.</p></div><span class="tag" id="invoice-paper-preview-label">${pageSize} · ${pageOrientation === 'portrait' ? 'عمودی' : 'افقی'}</span></div>
+    <div class="invoice-paper-preview-mount" id="invoice-paper-preview-mount" aria-live="polite">${invoicePreview(previewInvoice, settings)}</div>
+    <button class="button primary" type="submit">${icon('check', 16)} ذخیره تنظیمات فاکتور</button>
+  </form>
   <section class="card settings-section appearance-section chaw-theme-picker" id="appearance-settings">
     <div class="card-header"><div><h3>ظاهر و تم</h3><p>تم را انتخاب کنید، پیش‌نمایش را ببینید و سپس فعال‌سازی را ذخیره کنید.</p></div><span class="tag">Theme Engine</span></div>
     <div class="theme-options" role="radiogroup" aria-label="انتخاب تم نرم‌افزار">
@@ -357,12 +449,33 @@ export async function renderSettings(page) {
   <div><form class="card settings-section" id="sms-settings"><h3>پنل پیامکی</h3><p>ارسال واقعی فقط با آدرس API معتبر پنل پیامکی انجام می‌شود.</p><div class="field"><label>ارائه‌دهنده</label><select name="sms_provider"><option value="none">غیرفعال / تنظیم نشده</option><option value="webhook" ${settings.sms_provider === 'webhook' ? 'selected' : ''}>API وب‌هوک</option></select></div><div class="field"><label>آدرس API پیامک</label><input name="sms_webhook_url" value="${escapeHtml(settings.sms_webhook_url || '')}" dir="ltr" placeholder="https://sms-provider.example/api/send"></div><div class="field"><label>کلید API</label><input name="sms_api_key" value="" dir="ltr" placeholder="${settings.sms_api_key_set ? 'کلید ذخیره شده است (برای تغییر وارد کنید)' : 'کلید API'}"></div><div class="field"><label>الگوی پیامک</label><textarea name="sms_template" style="min-height:150px">${escapeHtml(settings.sms_template)}</textarea><div class="field-hint">متغیرها: {invoice_number} {total} {paid} {balance} {pdf_url}</div></div><button class="button primary" type="submit">${icon('sms', 16)} ذخیره تنظیمات پیامک</button></form>
   <section class="card settings-section"><h3>پشتیبان‌گیری و بازیابی</h3><p>فایل JSON شامل داده‌های واقعی فروشگاه است؛ قبل از بازیابی از وضعیت فعلی پشتیبان بگیرید.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button secondary" id="download-backup">${icon('download', 16)} دریافت پشتیبان</button><label class="button gold" style="cursor:pointer">${icon('upload', 16)} بازیابی فایل<input type="file" id="restore-file" accept="application/json" hidden></label></div><div class="field-hint" style="margin-top:12px">بازیابی، داده‌های فعلی را جایگزین می‌کند و جلسه ورود را باطل می‌کند.</div></section>
   <section class="card settings-section"><h3>امنیت و سابقه</h3><p>رمز پیش‌فرض اولیه: admin / chaw1234 — پس از ورود آن را تغییر دهید.</p><div class="setting-row"><div><label>حساب فعلی</label><small>${escapeHtml(state.user?.username || 'admin')} · مدیر فروشگاه</small></div><span class="badge issued">فعال</span></div><a class="button secondary small" href="#/audit">${icon('clock', 15)} مشاهده سابقه تغییرات</a></section></div></div>`;
-  const saveForm = (form, extra = {}) => { const data = Object.fromEntries(new FormData(form)); for (const key of ['allow_negative_stock','low_stock_alerts']) if (form.elements[key]) data[key] = form.elements[key].checked ? '1' : '0'; return api('/api/settings', { method: 'PUT', body: { ...data, ...extra } }).then(() => { toast('تنظیمات ذخیره شد.'); refresh(); }); };
+  const saveForm = (form, extra = {}) => { const data = Object.fromEntries(new FormData(form)); for (const key of ['allow_negative_stock','low_stock_alerts']) if (form.elements[key]) data[key] = form.elements[key].checked ? '1' : '0'; return api('/api/settings', { method: 'PUT', body: { ...data, ...extra } }).then(saved => { if (state.meta) state.meta = { ...state.meta, settings: saved }; toast('تنظیمات ذخیره شد.'); refresh(); }); };
   $('#store-settings', page).onsubmit = event => { event.preventDefault(); saveForm(event.target).catch(error => toast(error.message, 'error')); }; $('#invoice-settings', page).onsubmit = event => { event.preventDefault(); saveForm(event.target).catch(error => toast(error.message, 'error')); }; $('#sms-settings', page).onsubmit = event => { event.preventDefault(); saveForm(event.target).catch(error => toast(error.message, 'error')); };
   $('#change-password', page).onclick = () => openModal({ title: 'تغییر رمز عبور', submitLabel: 'تغییر رمز', body: `<div class="field"><label>رمز فعلی</label><input type="password" name="current_password" required></div><div class="field"><label>رمز جدید (حداقل ۸ کاراکتر)</label><input type="password" name="new_password" minlength="8" required></div>`, onSubmit: async (form, data) => { await api('/api/auth/password', { method: 'POST', body: data }); toast('رمز عبور تغییر کرد.'); } });
   $('#download-backup', page).onclick = () => downloadFile('/api/backup', 'chaw-backup.json').then(() => toast('فایل پشتیبان دانلود شد.'));
   $('#restore-file', page).onchange = async event => { const file = event.target.files[0]; if (!file) return; if (!await confirmAction('بازیابی این فایل داده‌های فعلی را جایگزین می‌کند. ادامه می‌دهید؟', 'بازیابی پشتیبان')) return; try { const data = JSON.parse(await file.text()); await api('/api/restore', { method: 'POST', body: data }); localStorage.removeItem('chaw_token'); location.reload(); } catch (error) { toast(error.message, 'error'); } };
+  setupInvoicePaperPreview(page, settings, previewInvoice);
   setupThemePicker(page);
+}
+
+function setupInvoicePaperPreview(root, initialSettings, invoice) {
+  const form = $('#invoice-settings', root);
+  const mount = $('#invoice-paper-preview-mount', root);
+  const label = $('#invoice-paper-preview-label', root);
+  if (!form || !mount || !label) return;
+  const update = () => {
+    const data = new FormData(form);
+    const draft = {
+      ...initialSettings,
+      invoice_page_size: data.get('invoice_page_size'),
+      invoice_orientation: data.get('invoice_orientation')
+    };
+    const paper = invoicePaper(draft);
+    mount.innerHTML = invoicePreview(invoice, draft);
+    label.textContent = `${paper.size} · ${paper.orientation === 'portrait' ? 'عمودی' : 'افقی'}`;
+  };
+  form.querySelectorAll('[name="invoice_page_size"], [name="invoice_orientation"]').forEach(control => control.addEventListener('change', update));
+  update();
 }
 
 function setupThemePicker(root) {
@@ -413,17 +526,24 @@ export async function renderAudit(page) {
 
 // ---------- Public invoice link ----------
 export async function renderPublicShare(token, root) {
-  root.innerHTML = loadingState(); const data = await api(`/api/public/invoices/${token}`); const invoice = data.invoice; const settings = data.settings;
-  const publicLink = isLocalMode ? location.href : shareUrl(invoice);
-  const shareText = `CHAW COFFEE\nفاکتور ${invoice.invoice_number}\nمبلغ نهایی: ${money(invoice.total)}\n${publicLink}`;
-  root.innerHTML = `<div class="public-screen"><div class="public-container"><div class="public-top"><div class="public-brand">${logoMark(43)}<div><strong>${escapeHtml(settings.store_name || 'CHAW COFFEE')}</strong><small>${escapeHtml(settings.store_title || 'حسابداری فروش قهوه')}</small></div></div><div class="public-actions"><button class="button secondary" id="public-pdf-top">${icon('pdf', 16)} <span>دریافت PDF</span></button><button class="button primary" id="public-print">${icon('print', 16)} <span>چاپ</span></button></div></div><div class="public-invoice"><div class="public-invoice-head"><div><h1>فاکتور فروش</h1><p>${escapeHtml(settings.store_header || 'Simple. Fast. Accurate.')}</p></div><span class="badge issued">سند رسمی</span></div><div class="public-invoice-body"><div class="public-meta"><div><small>شماره فاکتور</small><strong class="num">${escapeHtml(invoice.invoice_number)}</strong></div><div><small>تاریخ شمسی</small><strong>${formatDate(invoice.invoice_date)}</strong></div></div>${invoicePreview(invoice)}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:20px"><button class="button primary" id="public-pdf">${icon('download', 16)} دانلود فاکتور PDF</button><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareText)}">${icon('share', 16)} ارسال در واتساپ</a><button class="button ghost" id="public-copy">${icon('copy', 16)} کپی لینک</button></div></div></div><div class="public-footer"><strong>CHAW COFFEE</strong> · Simple. Fast. Accurate.<br>${escapeHtml(settings.store_phone ? faDigits(settings.store_phone) : '')} · ${escapeHtml(settings.store_address || '')}</div></div></div>`;
-  const downloadPublicPdf = () => downloadFile(`/api/public/invoices/${token}/pdf?download=1`, `invoice-${invoice.invoice_number}.pdf`).catch(error => toast(error.message, 'error'));
+  root.innerHTML = loadingState();
+  const data = await api(`/api/public/invoices/${encodeURIComponent(token)}`);
+  const invoice = data.invoice; const settings = data.settings || {};
+  setInvoicePrintPage(true, settings);
+  root.innerHTML = `<div class="public-screen"><div class="public-container">
+    <div class="public-top"><div class="public-brand">${logoMark(43)}<div><strong>${escapeHtml(settings.store_name || 'CHAW COFFEE')}</strong><small>${escapeHtml(settings.store_title || 'حسابداری فروش قهوه')}</small></div></div><div class="public-actions"><button class="button secondary" id="public-share">${icon('share', 16)} <span>اشتراک فایل PDF</span></button><button class="button secondary" id="public-pdf-top">${icon('pdf', 16)} <span>دریافت PDF</span></button><button class="button primary" id="public-print">${icon('print', 16)} <span>چاپ</span></button></div></div>
+    <div class="public-invoice"><div class="public-invoice-body">${invoicePreview(invoice, settings)}<div class="public-share-actions no-print"><button class="button primary" id="public-pdf">${icon('download', 16)} دانلود فاکتور PDF</button></div></div></div>
+    <div class="public-footer"><strong>CHAW COFFEE</strong> · Simple. Fast. Accurate.<br>${escapeHtml(settings.store_phone ? faDigits(settings.store_phone) : '')} · ${escapeHtml(settings.store_address || '')}</div>
+  </div></div>`;
+  const downloadPublicPdf = () => downloadFile(`/api/public/invoices/${encodeURIComponent(token)}/pdf?download=1`, `invoice-${invoice.invoice_number}.pdf`).catch(error => toast(error.message, 'error'));
   $('#public-pdf-top', root).onclick = downloadPublicPdf; $('#public-pdf', root).onclick = downloadPublicPdf;
-  $('#public-print', root).onclick = () => window.print(); $('#public-copy', root).onclick = () => copyText(location.href);
+  $('#public-print', root).onclick = () => window.print();
+  $('#public-share', root).onclick = event => openInvoiceShare(invoice, { publicToken: token, button: event.currentTarget });
 }
 
 // ---------- Route dispatcher ----------
 export async function renderPage(path, page) {
+  setInvoicePrintPage(false);
   const clean = String(path || '').replace(/^#\/?/, '').split('?')[0]; const parts = clean.split('/').filter(Boolean);
   if (!parts.length || parts[0] === 'dashboard') return renderDashboard(page);
   if (parts[0] === 'products') return renderProducts(page);
