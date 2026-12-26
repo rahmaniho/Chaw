@@ -31,33 +31,49 @@ export function ensureJalaali() {
   return jalaaliPromise;
 }
 export function todayISO() { return new Date().toISOString().slice(0, 10); }
-export function todayJalali() {
-  const date = globalThis.jalaali.toJalaali(new Date());
-  return `${date.jy}/${String(date.jm).padStart(2, '0')}/${String(date.jd).padStart(2, '0')}`;
+export function todayJalali() { return persianDate(todayISO()); }
+function isValidGregorianDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= lengths[month - 1];
 }
+function invalidDate() { const error = new Error('تاریخ وارد شده معتبر نیست.'); error.status = 400; throw error; }
 export function normalizeDate(value) {
   if (!value) return todayISO();
   const raw = latinDigits(value).trim();
   const jalali = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if (jalali && Number(jalali[1]) >= 1300 && Number(jalali[1]) <= 1700) {
-    const date = globalThis.jalaali.toGregorian(Number(jalali[1]), Number(jalali[2]), Number(jalali[3]));
+    const [jy, jm, jd] = jalali.slice(1).map(Number);
+    if (!globalThis.jalaali.isValidJalaaliDate(jy, jm, jd)) invalidDate();
+    const date = globalThis.jalaali.toGregorian(jy, jm, jd);
     return `${date.gy}-${String(date.gm).padStart(2, '0')}-${String(date.gd).padStart(2, '0')}`;
   }
-  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return iso[0].slice(0, 10);
+  const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?=$|[T\s])/);
+  if (iso) {
+    const [year, month, day] = iso.slice(1).map(Number);
+    if (!isValidGregorianDate(year, month, day)) invalidDate();
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  if (/^\d{4}[-/]/.test(raw)) invalidDate();
   const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) throw new Error('تاریخ وارد شده معتبر نیست.');
+  if (Number.isNaN(parsed.getTime())) invalidDate();
   return parsed.toISOString().slice(0, 10);
 }
 export function persianDate(iso) {
   if (!iso) return '';
-  const date = globalThis.jalaali.toJalaali(new Date(`${String(iso).slice(0, 10)}T12:00:00Z`));
+  const match = String(iso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) invalidDate();
+  const [year, month, day] = match.slice(1).map(Number);
+  if (!isValidGregorianDate(year, month, day)) invalidDate();
+  // Calendar components avoid the local-time shift caused by Date getters.
+  const date = globalThis.jalaali.toJalaali(year, month, day);
   return `${date.jy}/${String(date.jm).padStart(2, '0')}/${String(date.jd).padStart(2, '0')}`;
 }
 export function jalaliMonthRange() {
-  const now = globalThis.jalaali.toJalaali(new Date());
-  const start = globalThis.jalaali.toGregorian(now.jy, now.jm, 1);
-  const next = now.jm === 12 ? globalThis.jalaali.toGregorian(now.jy + 1, 1, 1) : globalThis.jalaali.toGregorian(now.jy, now.jm + 1, 1);
+  const [jy, jm] = persianDate(todayISO()).split('/').map(Number);
+  const start = globalThis.jalaali.toGregorian(jy, jm, 1);
+  const next = jm === 12 ? globalThis.jalaali.toGregorian(jy + 1, 1, 1) : globalThis.jalaali.toGregorian(jy, jm + 1, 1);
   const iso = date => `${date.gy}-${String(date.gm).padStart(2, '0')}-${String(date.gd).padStart(2, '0')}`;
   const last = new Date(Date.UTC(next.gy, next.gm - 1, next.gd) - 86400000).toISOString().slice(0, 10);
   return { from: iso(start), to: last };

@@ -31,7 +31,7 @@ function calculateTotals(items, headerDiscount, shipping) {
   const lineDiscount = items.reduce((sum, item) => sum + item.discount, 0);
   const discount = lineDiscount + headerDiscount;
   const total = subtotal - discount + shipping;
-  if (headerDiscount < 0 || discount > subtotal + shipping || total < 0) throw httpError(400, 'تخفیف یا مبلغ نهایی معتبر نیست.');
+  if (headerDiscount < 0 || shipping < 0 || discount > subtotal + shipping || total < 0) throw httpError(400, 'تخفیف یا مبلغ نهایی معتبر نیست.');
   return { subtotal, discount, header_discount: headerDiscount, shipping, total, cost_total: items.reduce((sum, item) => sum + item.cost_total, 0) };
 }
 function insertItems(invoiceId, items) {
