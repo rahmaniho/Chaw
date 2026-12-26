@@ -1,0 +1,24 @@
+{
+  "name": "chaw-coffee",
+  "version": "1.0.0",
+  "description": "CHAW COFFEE - Accounting web app for wholesale & retail coffee sales",
+  "type": "commonjs",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "dev": "node --no-warnings server/index.js",
+    "seed": "node --no-warnings scripts/seed.js"
+  },
+  "author": "CHAW COFFEE",
+  "license": "MIT",
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "arabic-reshaper": "^1.1.0",
+    "bcryptjs": "^2.4.3",
+    "bidi-js": "^1.1.0",
+    "express": "^4.19.2",
+    "jalaali-js": "^1.1.0",
+    "pdf-lib": "^1.17.1",
+    "vazirmatn": "^33.0.3"
+  }
+}
