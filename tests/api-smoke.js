@@ -34,6 +34,15 @@ async function ok(path, options) { const result = await request(path, options); 
   const financial = await ok('/api/reports/financial?from=1405/01/01&to=1405/10/05'); assert.equal(financial.expenses, 100000); assert.ok(financial.gross_profit > 0);
   const sales = await ok('/api/reports/sales?from=1405/01/01&to=1405/10/05'); assert.ok(sales.summary.invoice_count >= 2);
   const productsReport = await ok('/api/reports/products'); assert.ok(productsReport.products.length >= 1);
+  for (const type of ['sales', 'financial', 'products']) {
+    const excel = await request(`/api/reports/export?type=${type}&format=excel&from=1405/01/01&to=1405/10/05`);
+    assert.equal(excel.status, 200, `${type} Excel export`);
+    const workbook = Buffer.from(excel.data);
+    assert.equal(workbook.subarray(0, 2).toString(), 'PK');
+    assert.match(excel.headers.get('content-disposition') || '', /\.xlsx/);
+    assert.ok(workbook.includes(Buffer.from('[Content_Types].xml')));
+    assert.ok(workbook.includes(Buffer.from('xl/worksheets/sheet1.xml')));
+  }
   const beforeNegative = await ok('/api/products'); const stockBefore = beforeNegative.find(p => p.id === product.id).stock;
   const negative = await request('/api/invoices', { method: 'POST', body: { customer_id: customer.id, sale_type: 'retail', items: [{ product_id: product.id, quantity: 100, unit: 'kg' }] } }); assert.equal(negative.status, 409);
   const afterNegative = await ok('/api/products'); assert.equal(afterNegative.find(p => p.id === product.id).stock, stockBefore);
@@ -43,5 +52,5 @@ async function ok(path, options) { const result = await request(path, options); 
   await ok('/api/restore', { method: 'POST', body: backup }); token = (await ok('/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'chaw1234' } })).token;
   const customers = await ok('/api/customers'); assert.ok(!customers.some(item => item.id === extra.id));
   const audit = await ok('/api/audit'); assert.ok(audit.length > 0);
-  console.log('PASS: customer, products, wholesale/retail, full/partial/credit, receipt, edit, return, void, PDF, public share, SMS config guard, reports, stock guard, backup/restore, audit');
+  console.log('PASS: customer, products, wholesale/retail, full/partial/credit, receipt, edit, return, void, PDF, public share, SMS config guard, reports, XLSX exports, stock guard, backup/restore, audit');
 })().catch(error => { console.error('FAIL:', error); process.exit(1); });

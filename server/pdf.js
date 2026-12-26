@@ -150,7 +150,7 @@ function customerBox(page, regular, bold, invoice) {
   draw(page, regular, invoice.customer_phone ? faDigits(invoice.customer_phone) : 'ثبت نشده', right - 14 - phoneLabelWidth - 6, y - 43, { size: 9, color: COLORS.muted, align: 'right' });
   draw(page, regular, invoice.customer_address || '', 56, y - 43, { size: 9, color: COLORS.muted });
 }
-function itemsTable(page, regular, bold, invoice, startY = null) {
+function itemsTable(page, regular, bold, invoice, startY = null, rowOffset = 0) {
   const left = 42; const right = page.getWidth() - 42; const tableWidth = right - left;
   const columns = [
     { key: 'row', label: 'ردیف', width: 30, align: 'center' },
@@ -173,7 +173,7 @@ function itemsTable(page, regular, bold, invoice, startY = null) {
     if (index % 2 === 0) rect(page, left, y - rowHeight, tableWidth, rowHeight, COLORS.cream);
     cursor = right;
     const values = {
-      row: faDigits(index + 1), name: item.product_name, quantity: faDigits(Number(item.quantity).toLocaleString('en-US')),
+      row: faDigits(rowOffset + index + 1), name: item.product_name, quantity: faDigits(Number(item.quantity).toLocaleString('en-US')),
       unit: item.unit, price: number(item.unit_price), total: number(item.line_total)
     };
     for (const col of columns) {
@@ -226,11 +226,12 @@ async function generateInvoicePdf(invoice, settings = {}) {
   // Keep the first page compact for customer/totals context and use the full
   // continuation page for larger invoices. Every page remains real A4 PDF.
   const chunks = [];
-  if (allItems.length <= 8) chunks.push(allItems);
+  if (allItems.length <= 7) chunks.push(allItems);
   else {
-    chunks.push(allItems.slice(0, 8));
-    for (let index = 8; index < allItems.length; index += 14) chunks.push(allItems.slice(index, index + 14));
+    chunks.push(allItems.slice(0, 7));
+    for (let index = 7; index < allItems.length; index += 12) chunks.push(allItems.slice(index, index + 12));
   }
+  let rowOffset = 0;
   chunks.forEach((items, pageIndex) => {
     const page = doc.addPage([595.28, 841.89]);
     let tableStart;
@@ -247,9 +248,10 @@ async function generateInvoicePdf(invoice, settings = {}) {
       draw(page, regular, invoice.customer_company || invoice.customer_name, page.getWidth() - 42, page.getHeight() - 53, { size: 9, color: COLORS.cream, align: 'right' });
       tableStart = page.getHeight() - 100;
     }
-    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart);
+    const tableEnd = itemsTable(page, regular, bold, { ...invoice, items }, tableStart, rowOffset);
+    rowOffset += items.length;
     const isLast = pageIndex === chunks.length - 1;
-    if (isLast) totalsBox(page, regular, bold, invoice, Math.max(280, Math.min(tableEnd - 18, 440)));
+    if (isLast) totalsBox(page, regular, bold, invoice, Math.min(tableEnd - 18, 440));
     else draw(page, regular, 'ادامه ردیف‌های فاکتور در صفحه بعد', page.getWidth() - 42, 180, { size: 9, color: COLORS.muted, align: 'right' });
     footer(page, regular, invoice, settings);
     draw(page, regular, `صدور از سیستم CHAW COFFEE • ${faDigits(new Date().toISOString().slice(0, 10))}`, 42, 42, { size: 7.5, color: COLORS.muted });

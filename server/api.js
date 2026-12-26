@@ -10,6 +10,7 @@ const {
 } = require('./utils');
 const invoiceService = require('./invoice-service');
 const pdf = require('./pdf');
+const { createXlsx } = require('./xlsx');
 
 const router = express.Router();
 const asyncH = asyncRoute;
@@ -31,15 +32,11 @@ function sendCsv(res, filename, headers, rows) {
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(content);
 }
-function excelXml(value) {
-  return String(value ?? '').replace(/[<>&"']/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[char]));
-}
 function sendExcel(res, filename, headers, rows) {
-  // SpreadsheetML is Excel's native XML workbook format (.xls), readable by
-  // Excel and LibreOffice without a third-party archive dependency.
-  const workbook = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="head"><Font ss:Bold="1"/><Interior ss:Color="#E7D3AE" ss:Pattern="Solid"/></Style></Styles><Worksheet ss:Name="CHAW Report"><Table><Row>${headers.map(header => `<Cell ss:StyleID="head"><Data ss:Type="String">${excelXml(header)}</Data></Cell>`).join('')}</Row>${rows.map(row => `<Row>${row.map(cell => `<Cell><Data ss:Type="${typeof cell === 'number' ? 'Number' : 'String'}">${excelXml(cell)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet></Workbook>`;
-  res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+  const workbook = createXlsx(headers, rows);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', workbook.length);
   res.send(workbook);
 }
 function cleanSettings(settings) {
@@ -459,7 +456,7 @@ router.get('/reports/export', asyncH(async (req, res) => {
       const reportRows = [{ label: 'تعداد فاکتور', value: fa(invoices.length) }, ...rows.slice(0, 18).map(r => ({ label: r[0], value: r[7] }))];
       return sendPdf(res, await pdf.generateReportPdf('گزارش فروش', reportRows, getSettings()), `sales-${from}-${to}.pdf`, true);
     }
-    if (format === 'excel') return sendExcel(res, `sales-${from}-${to}.xls`, ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows);
+    if (format === 'excel') return sendExcel(res, `sales-${from}-${to}.xlsx`, ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows);
     return sendCsv(res, `sales-${from}-${to}.csv`, ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows);
   }
   if (type === 'financial') {
@@ -475,7 +472,7 @@ router.get('/reports/export', asyncH(async (req, res) => {
       const reportRows = rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} تومان` }));
       return sendPdf(res, await pdf.generateReportPdf('گزارش مالی', reportRows, getSettings()), `financial-${from}-${to}.pdf`, true);
     }
-    if (format === 'excel') return sendExcel(res, `financial-${from}-${to}.xls`, ['شرح', 'مبلغ تومان'], rows);
+    if (format === 'excel') return sendExcel(res, `financial-${from}-${to}.xlsx`, ['شرح', 'مبلغ تومان'], rows);
     return sendCsv(res, `financial-${from}-${to}.csv`, ['شرح', 'مبلغ تومان'], rows);
   }
   if (type === 'products') {
@@ -485,7 +482,7 @@ router.get('/reports/export', asyncH(async (req, res) => {
     const rows = products.map(product => [product.name, product.code, product.unit, product.stock, product.min_stock, product.purchase_price, product.wholesale_price, product.retail_price, product.stock * product.purchase_price, product.sales_amount]);
     const headers = ['محصول', 'کد', 'واحد', 'موجودی', 'حداقل', 'قیمت خرید', 'قیمت عمده', 'قیمت خرده', 'ارزش موجودی', 'فروش'];
     if (format === 'pdf') return sendPdf(res, await pdf.generateReportPdf('گزارش کالا', rows.slice(0, 18).map(row => ({ label: row[0], value: row[8] })), getSettings()), 'products-report.pdf', true);
-    if (format === 'excel') return sendExcel(res, 'products-report.xls', headers, rows);
+    if (format === 'excel') return sendExcel(res, 'products-report.xlsx', headers, rows);
     return sendCsv(res, 'products-report.csv', headers, rows);
   }
   throw httpError(400, 'نوع گزارش معتبر نیست.');
