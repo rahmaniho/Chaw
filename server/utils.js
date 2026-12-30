@@ -10,13 +10,18 @@ function toInteger(value, fallback = 0) {
   if (value === null || value === undefined || value === '') return fallback;
   const cleaned = latinDigits(value).replace(/[,\s]/g, '').replace(/تومان|ريال|ریال/g, '');
   const number = Number(cleaned);
-  if (!Number.isFinite(number)) throw new Error('مبلغ یا عدد وارد شده معتبر نیست.');
+  if (!Number.isFinite(number)) throw httpError(400, 'مبلغ یا عدد وارد شده معتبر نیست.');
   return Math.round(number);
 }
 function toQuantity(value) {
   const number = Number(latinDigits(value).replace(/[,\s]/g, ''));
-  if (!Number.isFinite(number)) throw new Error('مقدار وارد شده معتبر نیست.');
+  if (!Number.isFinite(number)) throw httpError(400, 'مقدار وارد شده معتبر نیست.');
   return number;
+}
+function toNonNegativeQuantity(value, fallback = 0) {
+  const quantity = toQuantity(value === null || value === undefined || value === '' ? fallback : value);
+  if (quantity < 0) throw httpError(400, 'موجودی و حداقل موجودی نمی‌تواند منفی باشد.');
+  return quantity;
 }
 function currencyLabel(settings = {}) {
   return String(settings?.currency || 'TOMAN').toUpperCase() === 'RIAL' ? 'ریال' : 'تومان';
@@ -62,10 +67,11 @@ function persianDate(iso) {
   return `${date.jy}/${String(date.jm).padStart(2, '0')}/${String(date.jd).padStart(2, '0')}`;
 }
 function convertQuantity(quantity, from, to) {
-  if (from === to) return Number(quantity);
+  const number = toQuantity(quantity);
+  if (from === to) return number;
   const mass = { kg: 1000, g: 1 };
-  if (mass[from] && mass[to]) return Number(quantity) * mass[from] / mass[to];
-  throw new Error(`تبدیل واحد ${from} به ${to} پشتیبانی نمی‌شود.`);
+  if (mass[from] && mass[to]) return number * mass[from] / mass[to];
+  throw httpError(400, `تبدیل واحد ${from} به ${to} پشتیبانی نمی‌شود.`);
 }
 function priceForUnit(product, unit, saleType = 'retail') {
   const basePrice = saleType === 'wholesale' ? product.wholesale_price : product.retail_price;
@@ -121,9 +127,33 @@ function asyncRoute(handler) {
 function httpError(status, message) {
   const error = new Error(message); error.status = status; return error;
 }
+function calculateProfitMetrics(sales = [], returns = [], expenses = 0) {
+  const sum = (invoices, field) => invoices.reduce((total, invoice) => total + Number(invoice[field] || 0), 0);
+  const salesRevenue = sum(sales, 'total');
+  const returnsValue = sum(returns, 'total');
+  const salesCost = sum(sales, 'cost_total');
+  const returnCost = sum(returns, 'cost_total');
+  const netSales = salesRevenue - returnsValue;
+  const costOfGoodsSold = salesCost - returnCost;
+  const grossProfitBeforeReturns = salesRevenue - salesCost;
+  const grossProfit = netSales - costOfGoodsSold;
+  return {
+    sales_revenue: salesRevenue,
+    gross_sales: salesRevenue,
+    returns_value: returnsValue,
+    returns: returnsValue,
+    net_sales: netSales,
+    sales_cost: salesCost,
+    returns_cost: returnCost,
+    cost_of_goods_sold: costOfGoodsSold,
+    gross_profit_before_returns: grossProfitBeforeReturns,
+    gross_profit: grossProfit,
+    net_profit: grossProfit - Number(expenses || 0)
+  };
+}
 
 module.exports = {
-  latinDigits, toInteger, toQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate,
+  latinDigits, toInteger, toQuantity, toNonNegativeQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate,
   convertQuantity, priceForUnit, getProduct, getCustomer, customerBalance, invoiceFinancials,
-  invoiceItems, invoiceWithItems, nextInvoiceNumber, requireFields, asyncRoute, httpError
+  invoiceItems, invoiceWithItems, nextInvoiceNumber, requireFields, asyncRoute, httpError, calculateProfitMetrics
 };

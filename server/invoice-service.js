@@ -26,6 +26,10 @@ function normalizeItems(rawItems) {
     };
   });
 }
+function normalizeInvoiceItems(rawItems, saleType) {
+  if (!Array.isArray(rawItems)) throw httpError(400, 'ردیف‌های فاکتور معتبر نیست.');
+  return normalizeItems(rawItems.map(item => ({ ...item, sale_type: saleType })));
+}
 function calculateTotals(items, headerDiscount, shipping) {
   const subtotal = items.reduce((sum, item) => sum + Math.round(item.quantity * item.unit_price), 0);
   const lineDiscount = items.reduce((sum, item) => sum + item.discount, 0);
@@ -95,17 +99,24 @@ function makePayment(invoice, amount, body, date) {
 }
 function createInvoice(body, userId = null) {
   const kind = body.kind === 'return' ? 'return' : 'sale';
+  if (body.kind !== undefined && body.kind !== 'return' && body.kind !== 'sale') throw httpError(400, 'نوع سند معتبر نیست.');
+  const saleType = body.sale_type !== undefined ? body.sale_type : 'retail';
+  if (!['retail', 'wholesale'].includes(saleType)) throw httpError(400, 'نوع فروش معتبر نیست.');
   const date = normalizeDate(body.invoice_date || body.date);
   const isProforma = body.is_proforma === true || body.is_proforma === '1' || body.is_proforma === 1;
-  const status = isProforma ? 'draft' : (body.status === 'draft' ? 'draft' : 'issued');
-  const customer = getCustomer(body.customer_id);
+  const requestedStatus = body.status !== undefined ? body.status : 'issued';
+  if (!['draft', 'issued'].includes(requestedStatus)) throw httpError(400, 'وضعیت فاکتور معتبر نیست.');
+  const status = isProforma ? 'draft' : requestedStatus;
+  const customerId = Number(body.customer_id);
+  if (!Number.isInteger(customerId) || customerId <= 0) throw httpError(400, 'مشتری انتخاب شده معتبر نیست.');
+  const customer = getCustomer(customerId);
   if (!customer) throw httpError(400, 'مشتری انتخاب شده معتبر نیست.');
   if (kind === 'return') {
     const original = db.prepare("SELECT * FROM invoices WHERE id = ? AND kind = 'sale' AND status = 'issued'").get(body.return_of_invoice_id);
     if (!original) throw httpError(400, 'فاکتور اصلی برای برگشت از فروش معتبر نیست.');
-    if (original.customer_id !== Number(body.customer_id)) throw httpError(400, 'مشتری برگشت باید با فاکتور اصلی یکسان باشد.');
+    if (Number(original.customer_id) !== Number(customer.id)) throw httpError(400, 'مشتری برگشت باید با فاکتور اصلی یکسان باشد.');
   }
-  const items = normalizeItems((body.items || []).map(item => ({ ...item, sale_type: body.sale_type })));
+  const items = normalizeInvoiceItems(body.items || [], saleType);
   const headerDiscount = toInteger(body.discount || body.header_discount);
   const shipping = toInteger(body.shipping);
   const totals = calculateTotals(items, headerDiscount, shipping);
@@ -118,7 +129,7 @@ function createInvoice(body, userId = null) {
       (invoice_number, invoice_seq, customer_id, sale_type, kind, status, is_proforma, return_of_invoice_id,
        invoice_date, subtotal, discount, header_discount, shipping, total, cost_total, notes, share_token)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        numbering.number, numbering.seq, customer.id, body.sale_type === 'wholesale' ? 'wholesale' : 'retail', kind, status,
+        numbering.number, numbering.seq, customer.id, saleType, kind, status,
         isProforma ? 1 : 0, kind === 'return' ? body.return_of_invoice_id : null, date,
         totals.subtotal, totals.discount, totals.header_discount, totals.shipping, totals.total, totals.cost_total,
         body.notes || '', crypto.randomBytes(24).toString('base64url')
@@ -136,30 +147,49 @@ function updateInvoice(id, body, userId = null) {
   if (!existing) throw httpError(404, 'فاکتور پیدا نشد.');
   if (existing.status === 'void') throw httpError(409, 'فاکتور ابطال‌شده قابل ویرایش نیست.');
   const oldFinancial = invoiceFinancials(existing);
-  const targetStatus = body.is_proforma ? 'draft' : (body.status || existing.status);
+  const targetStatus = body.is_proforma ? 'draft' : (body.status !== undefined ? body.status : existing.status);
+  if (!['draft', 'issued'].includes(targetStatus)) throw httpError(400, 'وضعیت فاکتور معتبر نیست.');
   if (existing.status === 'issued' && targetStatus === 'draft') throw httpError(409, 'برای بازگرداندن فاکتور به پیش‌نویس، ابتدا آن را ابطال کنید.');
   const kind = existing.kind;
+  let customer = getCustomer(existing.customer_id);
+  if (!customer) throw httpError(400, 'مشتری فاکتور معتبر نیست.');
+  if (body.customer_id !== undefined) {
+    const customerId = Number(body.customer_id);
+    if (!Number.isInteger(customerId) || customerId <= 0) throw httpError(400, 'مشتری انتخاب شده معتبر نیست.');
+    customer = getCustomer(customerId);
+    if (!customer) throw httpError(400, 'مشتری انتخاب شده معتبر نیست.');
+  }
+  if (kind === 'return') {
+    const original = db.prepare("SELECT * FROM invoices WHERE id=? AND kind='sale'").get(existing.return_of_invoice_id);
+    if (!original || Number(original.customer_id) !== Number(customer.id)) throw httpError(400, 'مشتری برگشت باید با فاکتور اصلی یکسان باشد.');
+  }
+  const customerChanged = Number(customer.id) !== Number(existing.customer_id);
+  if (customerChanged && db.prepare("SELECT COUNT(*) AS value FROM payments WHERE invoice_id=? AND voided_at IS NULL").get(existing.id).value > 0) {
+    throw httpError(409, 'برای تغییر مشتری، ابتدا تراکنش‌های پرداخت این فاکتور را ابطال کنید.');
+  }
+  const saleType = body.sale_type !== undefined ? body.sale_type : existing.sale_type;
+  if (!['retail', 'wholesale'].includes(saleType)) throw httpError(400, 'نوع فروش معتبر نیست.');
   const date = normalizeDate(body.invoice_date || existing.invoice_date);
-  const items = normalizeItems((body.items || []).map(item => ({ ...item, sale_type: body.sale_type || existing.sale_type })));
+  const items = normalizeInvoiceItems(body.items || [], saleType);
   const headerDiscount = body.discount !== undefined || body.header_discount !== undefined ? toInteger(body.discount ?? body.header_discount) : existing.header_discount;
   const shipping = body.shipping !== undefined ? toInteger(body.shipping) : existing.shipping;
   const totals = calculateTotals(items, headerDiscount, shipping);
   const targetPaid = targetStatus === 'draft' ? 0 : (body.paid !== undefined ? toInteger(body.paid) : oldFinancial.paid);
   if (targetPaid < 0 || targetPaid > totals.total) throw httpError(400, 'مبلغ پرداخت‌شده معتبر نیست.');
   if (existing.status === 'issued' && targetPaid < oldFinancial.paid) throw httpError(409, 'برای کاهش پرداخت‌ها، تراکنش پرداخت را ابطال کنید.');
-  let invoiceId = Number(id);
+  const invoiceId = Number(id);
   transaction(() => {
     if (existing.status === 'issued') reverseStock(invoiceId);
     db.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(invoiceId);
-    db.prepare(`UPDATE invoices SET sale_type=?, invoice_date=?, subtotal=?, discount=?, header_discount=?, shipping=?, total=?, cost_total=?, notes=?, status=?, is_proforma=?, updated_at=datetime('now') WHERE id=?`)
-      .run(body.sale_type === 'wholesale' || (!body.sale_type && existing.sale_type === 'wholesale') ? 'wholesale' : 'retail', date,
+    db.prepare(`UPDATE invoices SET customer_id=?, sale_type=?, invoice_date=?, subtotal=?, discount=?, header_discount=?, shipping=?, total=?, cost_total=?, notes=?, status=?, is_proforma=?, updated_at=datetime('now') WHERE id=?`)
+      .run(customer.id, saleType, date,
         totals.subtotal, totals.discount, totals.header_discount, totals.shipping, totals.total, totals.cost_total,
         body.notes !== undefined ? body.notes : existing.notes, targetStatus, body.is_proforma !== undefined ? (body.is_proforma ? 1 : 0) : (targetStatus === 'draft' ? existing.is_proforma : 0), invoiceId);
     const inserted = insertItems(invoiceId, items);
     if (targetStatus === 'issued') applyStock(invoiceId, inserted, kind);
     const difference = targetPaid - oldFinancial.paid;
-    if (targetStatus === 'issued' && difference > 0) makePayment({ id: invoiceId, customer_id: existing.customer_id, kind }, difference, body, date);
-    audit('invoice.update', 'invoice', invoiceId, { before: { total: existing.total, status: existing.status }, after: { total: totals.total, status: targetStatus, paid: targetPaid } }, userId);
+    if (targetStatus === 'issued' && difference > 0) makePayment({ id: invoiceId, customer_id: customer.id, kind }, difference, body, date);
+    audit('invoice.update', 'invoice', invoiceId, { before: { total: existing.total, status: existing.status, customer_id: existing.customer_id }, after: { total: totals.total, status: targetStatus, paid: targetPaid, customer_id: customer.id } }, userId);
   });
   return invoiceWithItems(invoiceId);
 }
