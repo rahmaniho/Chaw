@@ -5,8 +5,8 @@ const path = require('path');
 const { db, getSettings, setSetting, audit, transaction, root } = require('./db');
 const { login, logout, optionalAuth, requireAuth, me, changePassword } = require('./auth');
 const {
-  toInteger, toQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate, customerBalance,
-  invoiceFinancials, invoiceWithItems, asyncRoute, httpError, latinDigits
+  toInteger, toNonNegativeQuantity, currencyLabel, normalizeDate, todayISO, todayJalali, persianDate, customerBalance,
+  invoiceFinancials, invoiceWithItems, asyncRoute, httpError, latinDigits, calculateProfitMetrics
 } = require('./utils');
 const invoiceService = require('./invoice-service');
 const pdf = require('./pdf');
@@ -103,6 +103,113 @@ function jalaliMonthRange() {
   const last = new Date(Date.UTC(next.gy, next.gm - 1, next.gd) - 86400000).toISOString().slice(0, 10);
   return { from: iso(start), to: last };
 }
+const PAYMENT_TYPES = ['receipt', 'refund', 'supplier', 'expense'];
+function optionalId(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  const id = Number(latinDigits(value));
+  if (!Number.isInteger(id) || id <= 0) throw httpError(400, `${label} معتبر نیست.`);
+  return id;
+}
+function paymentInput(body, old = null) {
+  if (!old && (body.type === undefined || body.type === null || body.type === '')) throw httpError(400, 'نوع تراکنش الزامی است.');
+  const type = body.type ?? old?.type;
+  if (!PAYMENT_TYPES.includes(type)) throw httpError(400, 'نوع تراکنش معتبر نیست.');
+  const amount = toInteger(body.amount ?? old?.amount);
+  if (amount <= 0) throw httpError(400, 'مبلغ تراکنش باید بزرگ‌تر از صفر باشد.');
+  const date = normalizeDate(body.transaction_date || body.date || old?.transaction_date);
+  const sameType = old && old.type === type;
+  const value = (field, fallback = null) => body[field] !== undefined ? body[field] : (sameType ? old[field] : fallback);
+  let invoiceId = optionalId(value('invoice_id'), 'فاکتور');
+  let customerId = optionalId(value('customer_id'), 'مشتری');
+  let supplierId = optionalId(value('supplier_id'), 'تأمین‌کننده');
+  let counterparty = String(value('counterparty', '') || '').trim();
+  if (type === 'receipt' || type === 'refund') {
+    if (!customerId) throw httpError(400, 'مشتری الزامی است.');
+    const customer = db.prepare('SELECT * FROM customers WHERE id=?').get(customerId);
+    if (!customer) throw httpError(400, 'مشتری انتخاب شده معتبر نیست.');
+    if (supplierId) throw httpError(400, 'برای تراکنش مشتری، تأمین‌کننده انتخاب نکنید.');
+    if (invoiceId) {
+      const invoice = db.prepare('SELECT * FROM invoices WHERE id=?').get(invoiceId);
+      if (!invoice) throw httpError(400, 'فاکتور انتخاب شده معتبر نیست.');
+      if (Number(invoice.customer_id) !== customerId) throw httpError(400, 'مشتری تراکنش باید با مشتری فاکتور یکسان باشد.');
+      if (invoice.status !== 'issued') throw httpError(400, 'فقط به فاکتور ثبت‌شده می‌توان تراکنش متصل کرد.');
+    }
+    if (!counterparty) counterparty = customer.company || customer.name || '';
+  } else if (type === 'supplier') {
+    if (customerId || invoiceId) throw httpError(400, 'برای پرداخت تأمین‌کننده، مشتری یا فاکتور انتخاب نکنید.');
+    if (supplierId && !db.prepare('SELECT id FROM suppliers WHERE id=?').get(supplierId)) throw httpError(400, 'تأمین‌کننده انتخاب شده معتبر نیست.');
+    if (!supplierId && !counterparty) throw httpError(400, 'تأمین‌کننده یا طرف حساب الزامی است.');
+  } else {
+    if (customerId || supplierId || invoiceId) throw httpError(400, 'هزینه جاری نباید به مشتری، تأمین‌کننده یا فاکتور متصل باشد.');
+    invoiceId = null; customerId = null; supplierId = null;
+  }
+  if (type !== 'receipt' && type !== 'refund') { invoiceId = null; customerId = null; }
+  if (type !== 'supplier') supplierId = null;
+  const category = String(value('category', type === 'receipt' ? 'debt' : type === 'expense' ? 'other' : type) || (type === 'receipt' ? 'debt' : type === 'expense' ? 'other' : type)).trim();
+  return {
+    invoice_id: invoiceId, customer_id: customerId, supplier_id: supplierId, type, category,
+    method: String(value('method', 'cash') || 'cash'), amount, transaction_date: date,
+    counterparty, reference: String(value('reference', '') || '').trim(), notes: String(value('notes', '') || '').trim()
+  };
+}
+function syncExpense(paymentId, values) {
+  const existing = db.prepare('SELECT * FROM expenses WHERE payment_id=?').get(paymentId);
+  if (values.type !== 'expense') {
+    if (existing) db.prepare('DELETE FROM expenses WHERE id=?').run(existing.id);
+    return null;
+  }
+  const fields = [values.transaction_date, values.category || 'other', values.amount, values.method, values.counterparty || '', values.reference || '', values.notes || ''];
+  if (existing) {
+    db.prepare('UPDATE expenses SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=? WHERE id=?').run(...fields, existing.id);
+    return existing.id;
+  }
+  const result = db.prepare('INSERT INTO expenses(payment_id,transaction_date,category,amount,method,counterparty,reference,notes) VALUES (?,?,?,?,?,?,?,?)').run(paymentId, ...fields);
+  return Number(result.lastInsertRowid);
+}
+function invoicesForReport(kind, from, to, saleType = '') {
+  const params = [kind, from, to]; let typeSql = '';
+  if (saleType) { typeSql = ' AND sale_type=?'; params.push(saleType); }
+  return db.prepare(`SELECT * FROM invoices WHERE status='issued' AND kind=? AND invoice_date BETWEEN ? AND ?${typeSql} ORDER BY invoice_date DESC, id DESC`).all(...params);
+}
+function activeExpensesInRange(from, to) {
+  return db.prepare(`SELECT e.* FROM expenses e LEFT JOIN payments p ON p.id=e.payment_id
+    WHERE e.transaction_date BETWEEN ? AND ? AND (p.id IS NULL OR (p.voided_at IS NULL AND p.type='expense')) ORDER BY e.transaction_date, e.id`).all(from, to);
+}
+function profitForRange(from, to, expenses = 0, saleType = '') {
+  return calculateProfitMetrics(invoicesForReport('sale', from, to, saleType), invoicesForReport('return', from, to, saleType), expenses);
+}
+function financialReport(from, to) {
+  const value = (sql, ...params) => Number(db.prepare(sql).get(...params).value) || 0;
+  const expenseRows = activeExpensesInRange(from, to);
+  const expenses = expenseRows.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  const metrics = profitForRange(from, to, expenses);
+  const debt = db.prepare('SELECT * FROM customers').all().map(customerSummary).filter(customer => customer.balance > 0).reduce((sum, customer) => sum + customer.balance, 0);
+  const categoryMap = new Map();
+  for (const expense of expenseRows) categoryMap.set(expense.category, (categoryMap.get(expense.category) || 0) + Number(expense.amount || 0));
+  return {
+    from, to,
+    receipts: value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='receipt' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to),
+    supplier_payments: value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='supplier' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to),
+    expenses, refunds: value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='refund' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to),
+    ...metrics, customer_debt: debt,
+    categories: [...categoryMap].map(([category, amount]) => ({ category, amount }))
+  };
+}
+function salesReport(from, to, saleType = '') {
+  const params = [from, to]; let typeSql = ''; if (saleType) { typeSql = ' AND sale_type=?'; params.push(saleType); }
+  const invoices = invoicesForReport('sale', from, to, saleType);
+  const returns = invoicesForReport('return', from, to, saleType);
+  const metrics = calculateProfitMetrics(invoices, returns, 0);
+  const items = db.prepare(`SELECT ii.product_name, SUM(ii.quantity) AS quantity, SUM(ii.line_total) AS amount, COUNT(DISTINCT ii.invoice_id) AS invoice_count
+    FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.status='issued' AND i.kind='sale' AND i.invoice_date BETWEEN ? AND ? ${saleType ? 'AND i.sale_type=?' : ''} GROUP BY ii.product_name ORDER BY amount DESC`).all(...params);
+  const sumType = type => invoices.filter(invoice => invoice.sale_type === type).reduce((sum, invoice) => sum + Number(invoice.total || 0), 0);
+  return { from, to, sale_type: saleType, invoices, returns, summary: {
+    gross_sales: metrics.sales_revenue, wholesale: sumType('wholesale'), retail: sumType('retail'),
+    returns: metrics.returns_value, net_sales: metrics.net_sales, invoice_count: invoices.length,
+    cost_of_goods_sold: metrics.cost_of_goods_sold, gross_profit_before_returns: metrics.gross_profit_before_returns,
+    gross_profit: metrics.gross_profit
+  }, items };
+}
 
 // Public authentication and share routes are intentionally registered before the auth guard.
 router.post('/auth/login', login);
@@ -138,8 +245,9 @@ router.get('/dashboard', asyncH(async (req, res) => {
   const salesToday = number("SELECT COALESCE(SUM(total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date=?", today);
   const salesMonth = number("SELECT COALESCE(SUM(total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?", month.from, month.to);
   const receivedToday = number("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='receipt' AND voided_at IS NULL AND transaction_date=?", today);
-  const expensesMonth = number("SELECT COALESCE(SUM(e.amount),0) AS value FROM expenses e LEFT JOIN payments p ON p.id=e.payment_id WHERE e.transaction_date BETWEEN ? AND ? AND (p.id IS NULL OR p.voided_at IS NULL)", month.from, month.to);
-  const profitMonth = number("SELECT COALESCE(SUM(total-cost_total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?", month.from, month.to);
+  const monthExpenses = activeExpensesInRange(month.from, month.to);
+  const expensesMonth = monthExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  const monthProfit = profitForRange(month.from, month.to, expensesMonth);
   const invoicesToday = number("SELECT COUNT(*) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date=?", today);
   const customers = db.prepare('SELECT * FROM customers').all().map(customerSummary);
   const debt = customers.filter(c => c.balance > 0).reduce((sum, c) => sum + c.balance, 0);
@@ -149,7 +257,9 @@ router.get('/dashboard', asyncH(async (req, res) => {
   const lowStock = db.prepare('SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.active=1 AND p.min_stock > 0 AND p.stock <= p.min_stock ORDER BY p.stock ASC LIMIT 5').all();
   res.json({
     today, month, sales_today: salesToday, sales_month: salesMonth, received_today: receivedToday,
-    customer_debt: debt, expenses_month: expensesMonth, gross_profit_month: profitMonth,
+    customer_debt: debt, expenses_month: expensesMonth, gross_profit_month: monthProfit.gross_profit,
+    gross_profit_before_returns_month: monthProfit.gross_profit_before_returns, net_profit_month: monthProfit.net_profit,
+    returns_month: monthProfit.returns_value, net_sales_month: monthProfit.net_sales, cost_of_goods_sold_month: monthProfit.cost_of_goods_sold,
     invoices_today: invoicesToday, customers_count: customers.length, recent_invoices: recentInvoices,
     recent_transactions: recentTransactions, debtors, low_stock: lowStock
   });
@@ -182,7 +292,7 @@ router.post('/products', (req, res) => {
   let code = String(body.code || '').trim();
   if (!code) code = `PRD-${String(Date.now()).slice(-6)}`;
   const values = [name, code, body.category_id || null, body.type || 'bean', unit, body.image_url || null,
-    toInteger(body.purchase_price), toInteger(body.wholesale_price), toInteger(body.retail_price), toQuantity(body.stock || 0), toQuantity(body.min_stock || 0), body.description || ''];
+    toInteger(body.purchase_price), toInteger(body.wholesale_price), toInteger(body.retail_price), toNonNegativeQuantity(body.stock ?? 0), toNonNegativeQuantity(body.min_stock ?? 0), body.description || ''];
   let id;
   transaction(() => {
     const result = db.prepare(`INSERT INTO products(name,code,category_id,type,unit,image_url,purchase_price,wholesale_price,retail_price,stock,min_stock,description)
@@ -199,7 +309,7 @@ router.put('/products/:id', (req, res) => {
   const body = req.body; const name = String(body.name ?? old.name).trim(); if (!name) throw httpError(400, 'نام محصول الزامی است.');
   const values = [name, body.code ?? old.code, body.category_id ?? old.category_id, body.type ?? old.type, body.unit ?? old.unit,
     body.image_url ?? old.image_url, toInteger(body.purchase_price ?? old.purchase_price), toInteger(body.wholesale_price ?? old.wholesale_price), toInteger(body.retail_price ?? old.retail_price),
-    toQuantity(body.min_stock ?? old.min_stock), body.description ?? old.description, req.params.id];
+    toNonNegativeQuantity(body.min_stock ?? old.min_stock), body.description ?? old.description, req.params.id];
   transaction(() => {
     db.prepare(`UPDATE products SET name=?,code=?,category_id=?,type=?,unit=?,image_url=?,purchase_price=?,wholesale_price=?,retail_price=?,min_stock=?,description=?,updated_at=datetime('now') WHERE id=?`).run(...values);
     for (const [field, oldValue, newValue] of [['purchase_price', old.purchase_price, values[6]], ['wholesale_price', old.wholesale_price, values[7]], ['retail_price', old.retail_price, values[8]]]) {
@@ -336,28 +446,25 @@ router.get('/payments', (req, res) => {
   res.json(paymentList(clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params));
 });
 router.post('/payments', (req, res) => {
-  const body = req.body; const type = ['receipt', 'refund', 'supplier', 'expense'].includes(body.type) ? body.type : 'receipt';
-  const amount = toInteger(body.amount); if (amount <= 0) throw httpError(400, 'مبلغ تراکنش باید بزرگ‌تر از صفر باشد.');
-  if ((type === 'receipt' || type === 'refund') && !body.customer_id) throw httpError(400, 'مشتری الزامی است.');
-  if (type === 'supplier' && !body.supplier_id && !body.counterparty) throw httpError(400, 'تأمین‌کننده یا طرف حساب الزامی است.');
-  const date = normalizeDate(body.transaction_date || body.date); let id;
+  const values = paymentInput(req.body); let id;
   transaction(() => {
-    const result = db.prepare(`INSERT INTO payments(invoice_id,customer_id,supplier_id,type,category,method,amount,transaction_date,counterparty,reference,notes)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(body.invoice_id || null, body.customer_id || null, body.supplier_id || null, type, body.category || (type === 'receipt' ? 'debt' : type), body.method || 'cash', amount, date, body.counterparty || '', body.reference || '', body.notes || '');
-    id = Number(result.lastInsertRowid);
-    if (type === 'expense') db.prepare('INSERT INTO expenses(payment_id,transaction_date,category,amount,method,counterparty,reference,notes) VALUES (?,?,?,?,?,?,?,?)').run(id, date, body.category || 'other', amount, body.method || 'cash', body.counterparty || '', body.reference || '', body.notes || '');
-    audit('payment.create', 'payment', id, { type, amount, date }, req.user.id);
+    const columns = ['invoice_id', 'customer_id', 'supplier_id', 'type', 'category', 'method', 'amount', 'transaction_date', 'counterparty', 'reference', 'notes'];
+    const result = db.prepare(`INSERT INTO payments(${columns.join(',')}) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(...columns.map(column => values[column]));
+    id = Number(result.lastInsertRowid); syncExpense(id, values);
+    audit('payment.create', 'payment', id, { type: values.type, amount: values.amount, date: values.transaction_date }, req.user.id);
   });
   res.status(201).json(paymentList('WHERE p.id=?', [id])[0]);
 });
 router.put('/payments/:id', (req, res) => {
   const old = db.prepare('SELECT * FROM payments WHERE id=?').get(req.params.id); if (!old) throw httpError(404, 'تراکنش پیدا نشد.');
-  const body = req.body; const amount = toInteger(body.amount ?? old.amount); const date = normalizeDate(body.transaction_date || old.transaction_date);
+  if (old.voided_at) throw httpError(409, 'تراکنش ابطال‌شده قابل ویرایش نیست.');
+  const values = paymentInput(req.body, old);
   transaction(() => {
     db.prepare(`UPDATE payments SET invoice_id=?,customer_id=?,supplier_id=?,type=?,category=?,method=?,amount=?,transaction_date=?,counterparty=?,reference=?,notes=?,updated_at=datetime('now') WHERE id=?`)
-      .run(body.invoice_id ?? old.invoice_id, body.customer_id ?? old.customer_id, body.supplier_id ?? old.supplier_id, body.type ?? old.type, body.category ?? old.category, body.method ?? old.method, amount, date, body.counterparty ?? old.counterparty, body.reference ?? old.reference, body.notes ?? old.notes, old.id);
-    if (old.type === 'expense') db.prepare('UPDATE expenses SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=? WHERE payment_id=?').run(date, body.category ?? old.category, amount, body.method ?? old.method, body.counterparty ?? old.counterparty, body.reference ?? old.reference, body.notes ?? old.notes, old.id);
-    audit('payment.update', 'payment', old.id, { before: old, after: body }, req.user.id);
+      .run(values.invoice_id, values.customer_id, values.supplier_id, values.type, values.category, values.method, values.amount, values.transaction_date, values.counterparty, values.reference, values.notes, old.id);
+    syncExpense(old.id, values);
+    audit('payment.update', 'payment', old.id, { before: old, after: values }, req.user.id);
   });
   res.json(paymentList('WHERE p.id=?', [old.id])[0]);
 });
@@ -374,29 +481,36 @@ router.get('/expenses', (req, res) => {
   res.json(expenseList(clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params));
 });
 router.post('/expenses', (req, res) => {
-  const body = req.body; const amount = toInteger(body.amount); if (amount <= 0) throw httpError(400, 'مبلغ هزینه باید بزرگ‌تر از صفر باشد.');
-  const date = normalizeDate(body.transaction_date || body.date); let id;
+  const values = paymentInput({ ...req.body, type: 'expense' }); let id;
   transaction(() => {
-    const payment = db.prepare(`INSERT INTO payments(type,category,method,amount,transaction_date,counterparty,reference,notes) VALUES ('expense',?,?,?,?,?,?,?)`)
-      .run(body.category || 'other', body.method || 'cash', amount, date, body.counterparty || '', body.reference || '', body.notes || '');
-    id = Number(payment.lastInsertRowid);
-    const expense = db.prepare('INSERT INTO expenses(payment_id,transaction_date,category,amount,method,counterparty,reference,notes) VALUES (?,?,?,?,?,?,?,?)').run(id, date, body.category || 'other', amount, body.method || 'cash', body.counterparty || '', body.reference || '', body.notes || '');
-    audit('expense.create', 'expense', expense.lastInsertRowid, { amount, category: body.category }, req.user.id);
+    const columns = ['invoice_id', 'customer_id', 'supplier_id', 'type', 'category', 'method', 'amount', 'transaction_date', 'counterparty', 'reference', 'notes'];
+    const payment = db.prepare(`INSERT INTO payments(${columns.join(',')}) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(...columns.map(column => values[column]));
+    id = Number(payment.lastInsertRowid); const expenseId = syncExpense(id, values);
+    audit('expense.create', 'expense', expenseId, { amount: values.amount, category: values.category }, req.user.id);
   });
   res.status(201).json(expenseList('WHERE e.payment_id=?', [id])[0]);
 });
 router.put('/expenses/:id', (req, res) => {
-  const old = db.prepare('SELECT * FROM expenses WHERE id=?').get(req.params.id); if (!old) throw httpError(404, 'هزینه پیدا نشد.');
-  const body = req.body; const amount = toInteger(body.amount ?? old.amount); const date = normalizeDate(body.transaction_date || old.transaction_date);
+  const old = db.prepare('SELECT e.*, p.type AS payment_type, p.voided_at FROM expenses e LEFT JOIN payments p ON p.id=e.payment_id WHERE e.id=?').get(req.params.id); if (!old) throw httpError(404, 'هزینه پیدا نشد.');
+  if (old.voided_at) throw httpError(409, 'تراکنش ابطال‌شده قابل ویرایش نیست.');
+  const payment = old.payment_id ? db.prepare('SELECT * FROM payments WHERE id=?').get(old.payment_id) : null;
+  const source = payment || { ...old, type: 'expense' };
+  const values = paymentInput({ ...req.body, type: 'expense' }, source);
   transaction(() => {
-    db.prepare('UPDATE expenses SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=? WHERE id=?').run(date, body.category ?? old.category, amount, body.method ?? old.method, body.counterparty ?? old.counterparty, body.reference ?? old.reference, body.notes ?? old.notes, old.id);
-    if (old.payment_id) db.prepare('UPDATE payments SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=?,updated_at=datetime(\'now\') WHERE id=?').run(date, body.category ?? old.category, amount, body.method ?? old.method, body.counterparty ?? old.counterparty, body.reference ?? old.reference, body.notes ?? old.notes, old.payment_id);
-    audit('expense.update', 'expense', old.id, { before: old, after: body }, req.user.id);
-  }); res.json(expenseList('WHERE e.id=?', [old.id])[0]);
+    if (payment) db.prepare('UPDATE payments SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=?,updated_at=datetime(\'now\') WHERE id=?').run(values.transaction_date, values.category, values.amount, values.method, values.counterparty, values.reference, values.notes, old.payment_id);
+    db.prepare('UPDATE expenses SET transaction_date=?,category=?,amount=?,method=?,counterparty=?,reference=?,notes=? WHERE id=?').run(values.transaction_date, values.category, values.amount, values.method, values.counterparty, values.reference, values.notes, old.id);
+    audit('expense.update', 'expense', old.id, { before: old, after: values }, req.user.id);
+  });
+  res.json(expenseList('WHERE e.id=?', [old.id])[0]);
 });
 router.post('/expenses/:id/void', (req, res) => {
   const old = db.prepare('SELECT * FROM expenses WHERE id=?').get(req.params.id); if (!old) throw httpError(404, 'هزینه پیدا نشد.');
-  if (old.payment_id) { db.prepare("UPDATE payments SET voided_at=datetime('now'),void_reason=?,updated_at=datetime('now') WHERE id=?").run(req.body.reason || 'ابطال هزینه', old.payment_id); audit('expense.void', 'expense', old.id, { reason: req.body.reason }, req.user.id); }
+  if (old.payment_id) {
+    const payment = db.prepare('SELECT voided_at FROM payments WHERE id=?').get(old.payment_id);
+    if (payment?.voided_at) throw httpError(409, 'تراکنش قبلاً ابطال شده است.');
+    db.prepare("UPDATE payments SET voided_at=datetime('now'),void_reason=?,updated_at=datetime('now') WHERE id=?").run(req.body.reason || 'ابطال هزینه', old.payment_id);
+    audit('expense.void', 'expense', old.id, { reason: req.body.reason }, req.user.id);
+  }
   res.json(expenseList('WHERE e.id=?', [old.id])[0]);
 });
 
@@ -408,7 +522,11 @@ router.get('/stock/movements', (req, res) => {
 });
 router.post('/stock/adjust', (req, res) => {
   const body = req.body; const product = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(body.product_id); if (!product) throw httpError(404, 'محصول پیدا نشد.');
-  const operation = body.operation || 'add'; const quantity = toQuantity(body.quantity); const unit = body.unit || product.unit;
+  const supplierId = optionalId(body.supplier_id, 'تأمین‌کننده');
+  if (supplierId && !db.prepare('SELECT id FROM suppliers WHERE id=?').get(supplierId)) throw httpError(400, 'تأمین‌کننده انتخاب شده معتبر نیست.');
+  const operation = body.operation || 'add'; const quantity = toNonNegativeQuantity(body.quantity); const unit = body.unit || product.unit;
+  if (!['add', 'remove', 'set'].includes(operation)) throw httpError(400, 'عملیات موجودی معتبر نیست.');
+  if (operation !== 'set' && quantity <= 0) throw httpError(400, 'مقدار اصلاح موجودی باید بزرگ‌تر از صفر باشد.');
   let deltaBase;
   if (operation === 'set') deltaBase = require('./utils').convertQuantity(quantity, unit, product.unit) - Number(product.stock);
   else { const converted = require('./utils').convertQuantity(quantity, unit, product.unit); deltaBase = operation === 'remove' ? -converted : converted; }
@@ -419,9 +537,9 @@ router.post('/stock/adjust', (req, res) => {
     db.prepare('UPDATE products SET stock=?,updated_at=datetime(\'now\') WHERE id=?').run(balance, product.id);
     const movement = db.prepare('INSERT INTO stock_movements(product_id,movement_type,quantity_delta,unit,balance_after,notes) VALUES (?,?,?,?,?,?)').run(product.id, body.reason || 'adjustment', deltaBase, product.unit, balance, body.notes || '');
     movementId = Number(movement.lastInsertRowid);
-    if (body.unit_cost && body.supplier_id && deltaBase !== 0) {
+    if (body.unit_cost && supplierId && deltaBase !== 0) {
       const amount = Math.round(Math.abs(deltaBase) * toInteger(body.unit_cost));
-      const payment = db.prepare("INSERT INTO payments(supplier_id,type,category,method,amount,transaction_date,counterparty,notes) VALUES (?,'supplier','purchase',?,?,?,?,?)").run(body.supplier_id, body.method || 'cash', amount, date, body.counterparty || '', body.notes || '');
+      const payment = db.prepare("INSERT INTO payments(supplier_id,type,category,method,amount,transaction_date,counterparty,notes) VALUES (?,'supplier','purchase',?,?,?,?,?)").run(supplierId, body.method || 'cash', amount, date, body.counterparty || '', body.notes || '');
       paymentId = Number(payment.lastInsertRowid);
     }
     audit('stock.adjust', 'product', product.id, { movement_id: movementId, delta: deltaBase, balance, reason: body.reason }, req.user.id);
@@ -432,24 +550,11 @@ router.post('/stock/adjust', (req, res) => {
 // Reports and exports
 router.get('/reports/sales', (req, res) => {
   const from = normalizeDate(req.query.from || '1300/01/01'); const to = normalizeDate(req.query.to || todayISO()); const type = req.query.sale_type || '';
-  const params = [from, to]; let typeSql = ''; if (type) { typeSql = ' AND sale_type=?'; params.push(type); }
-  const invoices = db.prepare(`SELECT * FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?${typeSql} ORDER BY invoice_date DESC`).all(...params);
-  const returns = db.prepare("SELECT COALESCE(SUM(total),0) AS value FROM invoices WHERE status='issued' AND kind='return' AND invoice_date BETWEEN ? AND ?").get(from, to).value;
-  const items = db.prepare(`SELECT ii.product_name, SUM(ii.quantity) AS quantity, SUM(ii.line_total) AS amount, COUNT(DISTINCT ii.invoice_id) AS invoice_count
-    FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.status='issued' AND i.kind='sale' AND i.invoice_date BETWEEN ? AND ? ${type ? 'AND i.sale_type=?' : ''} GROUP BY ii.product_name ORDER BY amount DESC`).all(...params);
-  res.json({ from, to, sale_type: type, invoices, summary: { gross_sales: invoices.reduce((s, i) => s + i.total, 0), wholesale: invoices.filter(i => i.sale_type === 'wholesale').reduce((s, i) => s + i.total, 0), retail: invoices.filter(i => i.sale_type === 'retail').reduce((s, i) => s + i.total, 0), returns: Number(returns) || 0, net_sales: invoices.reduce((s, i) => s + i.total, 0) - (Number(returns) || 0), invoice_count: invoices.length }, items });
+  res.json(salesReport(from, to, type));
 });
 router.get('/reports/financial', (req, res) => {
   const from = normalizeDate(req.query.from || '1300/01/01'); const to = normalizeDate(req.query.to || todayISO());
-  const value = (sql, ...params) => Number(db.prepare(sql).get(...params).value) || 0;
-  const receipts = value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='receipt' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to);
-  const supplier = value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='supplier' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to);
-  const expenses = value("SELECT COALESCE(SUM(e.amount),0) AS value FROM expenses e LEFT JOIN payments p ON p.id=e.payment_id WHERE e.transaction_date BETWEEN ? AND ? AND (p.id IS NULL OR p.voided_at IS NULL)", from, to);
-  const refunds = value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='refund' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to);
-  const profit = value("SELECT COALESCE(SUM(total-cost_total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?", from, to);
-  const debt = db.prepare('SELECT * FROM customers').all().map(customerSummary).filter(c => c.balance > 0).reduce((s, c) => s + c.balance, 0);
-  const categories = db.prepare('SELECT category, SUM(amount) AS amount FROM expenses GROUP BY category').all();
-  res.json({ from, to, receipts, supplier_payments: supplier, expenses, refunds, gross_profit: profit, customer_debt: debt, categories });
+  res.json(financialReport(from, to));
 });
 router.get('/reports/products', (req, res) => {
   const products = db.prepare(`SELECT p.*, c.name AS category_name, COALESCE(s.sold_quantity,0) AS sold_quantity, COALESCE(s.sales_amount,0) AS sales_amount
@@ -463,23 +568,40 @@ router.get('/reports/export', asyncH(async (req, res) => {
   const type = req.query.type || 'sales'; const format = req.query.format || 'csv';
   if (type === 'sales') {
     const from = normalizeDate(req.query.from || '1300/01/01'); const to = normalizeDate(req.query.to || todayISO());
-    const invoices = db.prepare("SELECT i.*,c.name AS customer_name FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.status='issued' AND i.kind='sale' AND i.invoice_date BETWEEN ? AND ? ORDER BY i.invoice_date").all(from, to);
-    const rows = invoices.map(i => [i.invoice_number, persianDate(i.invoice_date), i.customer_name, i.sale_type === 'wholesale' ? 'عمده' : 'خرده', i.subtotal, i.discount, i.shipping, i.total, i.total - i.cost_total]);
+    const report = salesReport(from, to, req.query.sale_type || '');
+    const documents = [...report.invoices, ...report.returns].sort((a, b) => String(a.invoice_date).localeCompare(String(b.invoice_date)) || a.id - b.id);
+    const rows = documents.map(invoice => {
+      const customer = db.prepare('SELECT name FROM customers WHERE id=?').get(invoice.customer_id);
+      const profit = Number(invoice.total || 0) - Number(invoice.cost_total || 0);
+      return [invoice.invoice_number, persianDate(invoice.invoice_date), customer?.name || '', invoice.sale_type === 'wholesale' ? 'عمده' : 'خرده', invoice.kind === 'return' ? 'برگشت از فروش' : 'فروش', invoice.subtotal, invoice.discount, invoice.shipping, invoice.total, invoice.cost_total, invoice.kind === 'return' ? -profit : profit];
+    });
+    const headers = ['شماره سند', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'نوع سند', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'بهای تمام‌شده', 'اثر سود ناخالص'];
     if (format === 'pdf') {
-      const reportRows = [{ label: 'تعداد فاکتور', value: fa(invoices.length) }, ...rows.slice(0, 18).map(r => ({ label: r[0], value: r[7] }))];
+      const summary = [
+        ['تعداد فاکتور', report.summary.invoice_count], ['فروش ناخالص', report.summary.gross_sales],
+        ['برگشت از فروش', report.summary.returns], ['فروش خالص', report.summary.net_sales],
+        ['سود ناخالص پس از برگشت‌ها', report.summary.gross_profit]
+      ].map(([label, value]) => ({ label, value: fa(Number(value || 0).toLocaleString('en-US')) }));
+      const reportRows = [...summary, ...rows.slice(0, 12).map(row => ({ label: row[0], value: row[8] }))];
       return sendPdf(res, await pdf.generateReportPdf('گزارش فروش', reportRows, getSettings()), `sales-${from}-${to}.pdf`, true);
     }
-    if (format === 'excel') return sendExcel(res, `sales-${from}-${to}.xlsx`, ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows);
-    return sendCsv(res, `sales-${from}-${to}.csv`, ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows);
+    if (format === 'excel') return sendExcel(res, `sales-${from}-${to}.xlsx`, headers, rows);
+    return sendCsv(res, `sales-${from}-${to}.csv`, headers, rows);
   }
   if (type === 'financial') {
     const from = normalizeDate(req.query.from || '1300/01/01'); const to = normalizeDate(req.query.to || todayISO());
-    const value = (sql, ...params) => Number(db.prepare(sql).get(...params).value) || 0;
+    const report = financialReport(from, to);
     const rows = [
-      ['مجموع دریافت‌ها', value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='receipt' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to)],
-      ['پرداخت به تأمین‌کنندگان', value("SELECT COALESCE(SUM(amount),0) AS value FROM payments WHERE type='supplier' AND voided_at IS NULL AND transaction_date BETWEEN ? AND ?", from, to)],
-      ['هزینه‌های جاری', value("SELECT COALESCE(SUM(e.amount),0) AS value FROM expenses e LEFT JOIN payments p ON p.id=e.payment_id WHERE e.transaction_date BETWEEN ? AND ? AND (p.id IS NULL OR p.voided_at IS NULL)", from, to)],
-      ['سود ناخالص', value("SELECT COALESCE(SUM(total-cost_total),0) AS value FROM invoices WHERE status='issued' AND kind='sale' AND invoice_date BETWEEN ? AND ?", from, to)]
+      ['مجموع دریافت‌ها', report.receipts],
+      ['پرداخت به تأمین‌کنندگان', report.supplier_payments],
+      ['هزینه‌های جاری', report.expenses],
+      ['فروش خالص', report.net_sales],
+      ['بهای تمام‌شده کالا', report.cost_of_goods_sold],
+      ['سود ناخالص قبل از برگشت‌ها', report.gross_profit_before_returns],
+      ['برگشت از فروش', report.returns_value],
+      ['سود ناخالص پس از برگشت‌ها', report.gross_profit],
+      ['سود خالص پس از هزینه‌ها', report.net_profit],
+      ...report.categories.map(category => [`هزینه ${category.category}`, category.amount])
     ];
     if (format === 'pdf') {
       const reportRows = rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} ${currencyLabel(getSettings())}` }));

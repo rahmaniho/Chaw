@@ -1,5 +1,6 @@
 import { createXlsx } from './xlsx.js';
 import { decodeShare, encodeShare } from './share-codec.js';
+import { calculateProfitMetrics, isLowStock } from './accounting-utils.js';
 import {
   ensureJalaali, latinDigits, toInteger, toQuantity, normalizeDate, todayISO, todayJalali,
   persianDate, jalaliMonthRange, convertQuantity, priceForUnit, jalaliDateLabel, backupFilename
@@ -151,6 +152,11 @@ function requireRecord(table, id, message) {
   return row;
 }
 function fail(status, message) { const error = new Error(message); error.status = status; throw error; }
+function nonNegativeQuantity(value, fallback = 0) {
+  const quantity = toQuantity(value === null || value === undefined || value === '' ? fallback : value);
+  if (quantity < 0) fail(400, 'موجودی و حداقل موجودی نمی‌تواند منفی باشد.');
+  return quantity;
+}
 
 function normalizeItems(rawItems, saleType) {
   if (!Array.isArray(rawItems) || !rawItems.length) fail(400, 'حداقل یک محصول برای فاکتور انتخاب کنید.');
@@ -211,14 +217,19 @@ function nextInvoiceNumber(kind, date) {
   return { sequence, number: `${prefix}-${year}-${String(sequence).padStart(4, '0')}` };
 }
 function createInvoice(body) {
-  load(); const kind = body.kind === 'return' ? 'return' : 'sale'; const date = normalizeDate(body.invoice_date || body.date);
-  const isProforma = bool(body.is_proforma); const status = isProforma ? 'draft' : (body.status === 'draft' ? 'draft' : 'issued');
+  load(); const kind = body.kind === 'return' ? 'return' : 'sale';
+  if (body.kind !== undefined && body.kind !== 'return' && body.kind !== 'sale') fail(400, 'نوع سند معتبر نیست.');
+  const saleType = body.sale_type !== undefined ? body.sale_type : 'retail';
+  if (!['retail', 'wholesale'].includes(saleType)) fail(400, 'نوع فروش معتبر نیست.');
+  const date = normalizeDate(body.invoice_date || body.date);
+  const isProforma = bool(body.is_proforma); const requestedStatus = body.status !== undefined ? body.status : 'issued';
+  if (!['draft', 'issued'].includes(requestedStatus)) fail(400, 'وضعیت فاکتور معتبر نیست.');
+  const status = isProforma ? 'draft' : requestedStatus;
   const customer = db.customers.find(item => String(item.id) === String(body.customer_id)); if (!customer) fail(400, 'مشتری انتخاب شده معتبر نیست.');
   if (kind === 'return') {
     const original = db.invoices.find(item => String(item.id) === String(body.return_of_invoice_id) && item.kind === 'sale' && item.status === 'issued');
     if (!original || String(original.customer_id) !== String(customer.id)) fail(400, 'فاکتور اصلی برای برگشت معتبر نیست.');
   }
-  const saleType = body.sale_type === 'wholesale' ? 'wholesale' : 'retail';
   const items = normalizeItems(body.items, saleType); const headerDiscount = toInteger(body.discount ?? body.header_discount); const shipping = toInteger(body.shipping);
   const totals = calculateTotals(items, headerDiscount, shipping); const paid = status === 'issued' ? toInteger(body.paid) : 0;
   if (paid < 0 || paid > totals.total) fail(400, 'مبلغ پرداخت‌شده نمی‌تواند بیشتر از مبلغ نهایی باشد.');
@@ -232,9 +243,25 @@ function createInvoice(body) {
 }
 function updateInvoice(id, body) {
   load(); const existing = requireRecord('invoices', id, 'فاکتور پیدا نشد.'); if (existing.status === 'void') fail(409, 'فاکتور ابطال‌شده قابل ویرایش نیست.');
-  const oldFinancial = invoiceFinancials(existing); const targetStatus = bool(body.is_proforma) ? 'draft' : (body.status || existing.status);
+  const oldFinancial = invoiceFinancials(existing);
+  const targetStatus = bool(body.is_proforma) ? 'draft' : (body.status !== undefined ? body.status : existing.status);
+  if (!['draft', 'issued'].includes(targetStatus)) fail(400, 'وضعیت فاکتور معتبر نیست.');
   if (existing.status === 'issued' && targetStatus === 'draft') fail(409, 'برای بازگرداندن فاکتور به پیش‌نویس، ابتدا آن را ابطال کنید.');
-  const date = normalizeDate(body.invoice_date || existing.invoice_date); const saleType = body.sale_type || existing.sale_type;
+  let customer = db.customers.find(item => String(item.id) === String(existing.customer_id));
+  if (!customer) fail(400, 'مشتری فاکتور معتبر نیست.');
+  if (body.customer_id !== undefined) {
+    customer = db.customers.find(item => String(item.id) === String(body.customer_id));
+    if (!customer) fail(400, 'مشتری انتخاب شده معتبر نیست.');
+  }
+  if (existing.kind === 'return') {
+    const original = db.invoices.find(item => String(item.id) === String(existing.return_of_invoice_id) && item.kind === 'sale');
+    if (!original || String(original.customer_id) !== String(customer.id)) fail(400, 'مشتری برگشت باید با فاکتور اصلی یکسان باشد.');
+  }
+  const customerChanged = String(customer.id) !== String(existing.customer_id);
+  if (customerChanged && db.payments.some(payment => String(payment.invoice_id) === String(existing.id) && !payment.voided_at)) fail(409, 'برای تغییر مشتری، ابتدا تراکنش‌های پرداخت این فاکتور را ابطال کنید.');
+  const saleType = body.sale_type !== undefined ? body.sale_type : existing.sale_type;
+  if (!['retail', 'wholesale'].includes(saleType)) fail(400, 'نوع فروش معتبر نیست.');
+  const date = normalizeDate(body.invoice_date || existing.invoice_date);
   const items = normalizeItems(body.items, saleType); const headerDiscount = body.discount !== undefined || body.header_discount !== undefined ? toInteger(body.discount ?? body.header_discount) : existing.header_discount;
   const shipping = body.shipping !== undefined ? toInteger(body.shipping) : existing.shipping; const totals = calculateTotals(items, headerDiscount, shipping);
   const targetPaid = targetStatus === 'draft' ? 0 : (body.paid !== undefined ? toInteger(body.paid) : oldFinancial.paid);
@@ -243,10 +270,10 @@ function updateInvoice(id, body) {
   transaction(() => {
     if (existing.status === 'issued') reverseStock(existing.id);
     db.invoice_items = db.invoice_items.filter(item => String(item.invoice_id) !== String(existing.id));
-    patch('invoices', existing.id, { sale_type: saleType, invoice_date: date, ...totals, notes: body.notes !== undefined ? body.notes : existing.notes, status: targetStatus, is_proforma: body.is_proforma !== undefined ? (bool(body.is_proforma) ? 1 : 0) : (targetStatus === 'draft' ? existing.is_proforma : 0) });
+    patch('invoices', existing.id, { customer_id: customer.id, sale_type: saleType, invoice_date: date, ...totals, notes: body.notes !== undefined ? body.notes : existing.notes, status: targetStatus, is_proforma: body.is_proforma !== undefined ? (bool(body.is_proforma) ? 1 : 0) : (targetStatus === 'draft' ? existing.is_proforma : 0) });
     const inserted = insertItems(existing.id, items); if (targetStatus === 'issued') applyStock(existing.id, inserted, existing.kind);
-    const difference = targetPaid - oldFinancial.paid; if (targetStatus === 'issued' && difference > 0) makePayment(existing, difference, body, date);
-    audit('invoice.update', 'invoice', existing.id, { before: { total: existing.total, status: existing.status }, after: { total: totals.total, status: targetStatus, paid: targetPaid } });
+    const difference = targetPaid - oldFinancial.paid; if (targetStatus === 'issued' && difference > 0) makePayment({ ...existing, customer_id: customer.id }, difference, body, date);
+    audit('invoice.update', 'invoice', existing.id, { before: { total: existing.total, status: existing.status, customer_id: existing.customer_id }, after: { total: totals.total, status: targetStatus, paid: targetPaid, customer_id: customer.id } });
   });
   return invoiceWithItems(id);
 }
@@ -268,7 +295,7 @@ function returnInvoice(id, body) {
 function createProduct(body) {
   const name = String(body.name || '').trim(); if (!name) fail(400, 'نام محصول الزامی است.');
   const unit = ['kg', 'g', 'package', 'count'].includes(body.unit) ? body.unit : 'kg'; const code = String(body.code || '').trim() || `PRD-${String(Date.now()).slice(-6)}`;
-  const values = { name, code, category_id: body.category_id || null, type: body.type || 'bean', unit, image_url: body.image_url || null, purchase_price: toInteger(body.purchase_price), wholesale_price: toInteger(body.wholesale_price), retail_price: toInteger(body.retail_price), stock: toQuantity(body.stock || 0), min_stock: toQuantity(body.min_stock || 0), description: body.description || '', active: 1 };
+  const values = { name, code, category_id: body.category_id || null, type: body.type || 'bean', unit, image_url: body.image_url || null, purchase_price: toInteger(body.purchase_price), wholesale_price: toInteger(body.wholesale_price), retail_price: toInteger(body.retail_price), stock: nonNegativeQuantity(body.stock ?? 0), min_stock: nonNegativeQuantity(body.min_stock ?? 0), description: body.description || '', active: 1 };
   const id = transaction(() => {
     const product = insert('products', values);
     if (values.stock !== 0) insert('stock_movements', { product_id: product.id, movement_type: 'opening', quantity_delta: values.stock, unit, balance_after: values.stock, notes: 'موجودی اولیه' });
@@ -279,7 +306,7 @@ function createProduct(body) {
 }
 function updateProduct(id, body) {
   const old = requireRecord('products', id, 'محصول پیدا نشد.'); const name = String(body.name ?? old.name).trim(); if (!name) fail(400, 'نام محصول الزامی است.');
-  const values = { name, code: body.code ?? old.code, category_id: body.category_id ?? old.category_id, type: body.type ?? old.type, unit: body.unit ?? old.unit, image_url: body.image_url ?? old.image_url, purchase_price: toInteger(body.purchase_price ?? old.purchase_price), wholesale_price: toInteger(body.wholesale_price ?? old.wholesale_price), retail_price: toInteger(body.retail_price ?? old.retail_price), min_stock: toQuantity(body.min_stock ?? old.min_stock), description: body.description ?? old.description };
+  const values = { name, code: body.code ?? old.code, category_id: body.category_id ?? old.category_id, type: body.type ?? old.type, unit: body.unit ?? old.unit, image_url: body.image_url ?? old.image_url, purchase_price: toInteger(body.purchase_price ?? old.purchase_price), wholesale_price: toInteger(body.wholesale_price ?? old.wholesale_price), retail_price: toInteger(body.retail_price ?? old.retail_price), min_stock: nonNegativeQuantity(body.min_stock ?? old.min_stock), description: body.description ?? old.description };
   transaction(() => { patch('products', id, values); for (const field of ['purchase_price', 'wholesale_price', 'retail_price']) if (Number(old[field]) !== Number(values[field])) insert('product_price_history', { product_id: old.id, field, old_value: old[field], new_value: values[field] }); audit('product.update', 'product', old.id, { before: old, after: values }); });
   return productView(requireRecord('products', id, 'محصول پیدا نشد.'));
 }
@@ -301,84 +328,176 @@ function updateSupplier(id, body) {
   const old = requireRecord('suppliers', id, 'تأمین‌کننده پیدا نشد.'); const values = { name: body.name ?? old.name, phone: body.phone ?? old.phone, address: body.address ?? old.address, notes: body.notes ?? old.notes };
   transaction(() => { patch('suppliers', id, values); audit('supplier.update', 'supplier', old.id, { before: old, after: values }); }); return requireRecord('suppliers', id, 'تأمین‌کننده پیدا نشد.');
 }
+const LOCAL_PAYMENT_TYPES = ['receipt', 'refund', 'supplier', 'expense'];
+function localOptionalId(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  const id = Number(latinDigits(value));
+  if (!Number.isInteger(id) || id <= 0) fail(400, `${label} معتبر نیست.`);
+  return id;
+}
+function localPaymentInput(body, old = null) {
+  if (!old && (body.type === undefined || body.type === null || body.type === '')) fail(400, 'نوع تراکنش الزامی است.');
+  const type = body.type ?? old?.type;
+  if (!LOCAL_PAYMENT_TYPES.includes(type)) fail(400, 'نوع تراکنش معتبر نیست.');
+  const amount = toInteger(body.amount ?? old?.amount); if (amount <= 0) fail(400, 'مبلغ تراکنش باید بزرگ‌تر از صفر باشد.');
+  const date = normalizeDate(body.transaction_date || body.date || old?.transaction_date);
+  const sameType = old && old.type === type;
+  const value = (field, fallback = null) => body[field] !== undefined ? body[field] : (sameType ? old[field] : fallback);
+  let invoiceId = localOptionalId(value('invoice_id'), 'فاکتور');
+  let customerId = localOptionalId(value('customer_id'), 'مشتری');
+  let supplierId = localOptionalId(value('supplier_id'), 'تأمین‌کننده');
+  let counterparty = String(value('counterparty', '') || '').trim();
+  if (type === 'receipt' || type === 'refund') {
+    if (!customerId) fail(400, 'مشتری الزامی است.');
+    const customer = db.customers.find(item => String(item.id) === String(customerId));
+    if (!customer) fail(400, 'مشتری انتخاب شده معتبر نیست.');
+    if (supplierId) fail(400, 'برای تراکنش مشتری، تأمین‌کننده انتخاب نکنید.');
+    if (invoiceId) {
+      const invoice = db.invoices.find(item => String(item.id) === String(invoiceId));
+      if (!invoice) fail(400, 'فاکتور انتخاب شده معتبر نیست.');
+      if (String(invoice.customer_id) !== String(customerId)) fail(400, 'مشتری تراکنش باید با مشتری فاکتور یکسان باشد.');
+      if (invoice.status !== 'issued') fail(400, 'فقط به فاکتور ثبت‌شده می‌توان تراکنش متصل کرد.');
+    }
+    if (!counterparty) counterparty = customer.company || customer.name || '';
+  } else if (type === 'supplier') {
+    if (customerId || invoiceId) fail(400, 'برای پرداخت تأمین‌کننده، مشتری یا فاکتور انتخاب نکنید.');
+    if (supplierId && !db.suppliers.some(item => String(item.id) === String(supplierId))) fail(400, 'تأمین‌کننده انتخاب شده معتبر نیست.');
+    if (!supplierId && !counterparty) fail(400, 'تأمین‌کننده یا طرف حساب الزامی است.');
+  } else {
+    if (customerId || supplierId || invoiceId) fail(400, 'هزینه جاری نباید به مشتری، تأمین‌کننده یا فاکتور متصل باشد.');
+  }
+  if (type !== 'receipt' && type !== 'refund') { invoiceId = null; customerId = null; }
+  if (type !== 'supplier') supplierId = null;
+  const category = String(value('category', type === 'receipt' ? 'debt' : type === 'expense' ? 'other' : type) || (type === 'receipt' ? 'debt' : type === 'expense' ? 'other' : type)).trim();
+  return { invoice_id: invoiceId, customer_id: customerId, supplier_id: supplierId, type, category,
+    method: String(value('method', 'cash') || 'cash'), amount, transaction_date: date,
+    counterparty, reference: String(value('reference', '') || '').trim(), notes: String(value('notes', '') || '').trim() };
+}
+function syncLocalExpense(paymentId, values) {
+  const existing = db.expenses.find(item => String(item.payment_id) === String(paymentId));
+  if (values.type !== 'expense') {
+    if (existing) db.expenses = db.expenses.filter(item => String(item.id) !== String(existing.id));
+    return null;
+  }
+  const fields = { transaction_date: values.transaction_date, category: values.category || 'other', amount: values.amount, method: values.method, counterparty: values.counterparty || '', reference: values.reference || '', notes: values.notes || '' };
+  if (existing) { patch('expenses', existing.id, fields); return existing.id; }
+  return insert('expenses', { payment_id: paymentId, ...fields }).id;
+}
 function createPayment(body) {
-  const type = ['receipt', 'refund', 'supplier', 'expense'].includes(body.type) ? body.type : 'receipt'; const amount = toInteger(body.amount); if (amount <= 0) fail(400, 'مبلغ تراکنش باید بزرگ‌تر از صفر باشد.');
-  if (['receipt', 'refund'].includes(type) && !body.customer_id) fail(400, 'مشتری الزامی است.'); if (type === 'supplier' && !body.supplier_id && !body.counterparty) fail(400, 'تأمین‌کننده یا طرف حساب الزامی است.');
-  const date = normalizeDate(body.transaction_date || body.date);
-  const id = transaction(() => {
-    const payment = insert('payments', { invoice_id: body.invoice_id || null, customer_id: body.customer_id || null, supplier_id: body.supplier_id || null, type, category: body.category || (type === 'receipt' ? 'debt' : type), method: body.method || 'cash', amount, transaction_date: date, counterparty: body.counterparty || '', reference: body.reference || '', notes: body.notes || '' });
-    if (type === 'expense') insert('expenses', { payment_id: payment.id, transaction_date: date, category: body.category || 'other', amount, method: body.method || 'cash', counterparty: body.counterparty || '', reference: body.reference || '', notes: body.notes || '' });
-    audit('payment.create', 'payment', payment.id, { type, amount, date }); return payment.id;
-  }); return paymentList(item => String(item.id) === String(id))[0];
+  const values = localPaymentInput(body); let id;
+  transaction(() => {
+    const payment = insert('payments', values); id = payment.id; syncLocalExpense(id, values);
+    audit('payment.create', 'payment', id, { type: values.type, amount: values.amount, date: values.transaction_date });
+  });
+  return paymentList(item => String(item.id) === String(id))[0];
 }
 function updatePayment(id, body) {
-  const old = requireRecord('payments', id, 'تراکنش پیدا نشد.'); const values = { invoice_id: body.invoice_id ?? old.invoice_id, customer_id: body.customer_id ?? old.customer_id, supplier_id: body.supplier_id ?? old.supplier_id, type: body.type ?? old.type, category: body.category ?? old.category, method: body.method ?? old.method, amount: toInteger(body.amount ?? old.amount), transaction_date: normalizeDate(body.transaction_date || old.transaction_date), counterparty: body.counterparty ?? old.counterparty, reference: body.reference ?? old.reference, notes: body.notes ?? old.notes };
-  transaction(() => { patch('payments', id, values); if (old.type === 'expense') patch('expenses', db.expenses.find(item => String(item.payment_id) === String(id))?.id, { transaction_date: values.transaction_date, category: values.category, amount: values.amount, method: values.method, counterparty: values.counterparty, reference: values.reference, notes: values.notes }); audit('payment.update', 'payment', old.id, { before: old, after: values }); }); return paymentList(item => String(item.id) === String(id))[0];
+  const old = requireRecord('payments', id, 'تراکنش پیدا نشد.'); if (old.voided_at) fail(409, 'تراکنش ابطال‌شده قابل ویرایش نیست.');
+  const values = localPaymentInput(body, old);
+  transaction(() => { patch('payments', id, values); syncLocalExpense(old.id, values); audit('payment.update', 'payment', old.id, { before: old, after: values }); });
+  return paymentList(item => String(item.id) === String(id))[0];
 }
 function voidPayment(id, reason) {
   const old = requireRecord('payments', id, 'تراکنش پیدا نشد.'); if (old.voided_at) fail(409, 'تراکنش قبلاً ابطال شده است.');
   transaction(() => { patch('payments', id, { voided_at: new Date().toISOString(), void_reason: reason || 'ابطال تراکنش' }); audit('payment.void', 'payment', old.id, { reason }); }); return paymentList(item => String(item.id) === String(id))[0];
 }
 function createExpense(body) {
-  const amount = toInteger(body.amount); if (amount <= 0) fail(400, 'مبلغ هزینه باید بزرگ‌تر از صفر باشد.'); const date = normalizeDate(body.transaction_date || body.date);
-  const id = transaction(() => {
-    const payment = insert('payments', { type: 'expense', category: body.category || 'other', method: body.method || 'cash', amount, transaction_date: date, counterparty: body.counterparty || '', reference: body.reference || '', notes: body.notes || '' });
-    const expense = insert('expenses', { payment_id: payment.id, transaction_date: date, category: body.category || 'other', amount, method: body.method || 'cash', counterparty: body.counterparty || '', reference: body.reference || '', notes: body.notes || '' }); audit('expense.create', 'expense', expense.id, { amount, category: body.category }); return expense.id;
-  }); return expenseList(item => String(item.id) === String(id))[0];
+  const values = localPaymentInput({ ...body, type: 'expense' }); let id;
+  transaction(() => {
+    const payment = insert('payments', values); id = payment.id; const expenseId = syncLocalExpense(id, values);
+    audit('expense.create', 'expense', expenseId, { amount: values.amount, category: values.category });
+  });
+  return expenseList(item => String(item.payment_id) === String(id))[0];
 }
 function updateExpense(id, body) {
-  const old = requireRecord('expenses', id, 'هزینه پیدا نشد.'); const values = { transaction_date: normalizeDate(body.transaction_date || old.transaction_date), category: body.category ?? old.category, amount: toInteger(body.amount ?? old.amount), method: body.method ?? old.method, counterparty: body.counterparty ?? old.counterparty, reference: body.reference ?? old.reference, notes: body.notes ?? old.notes };
-  transaction(() => { patch('expenses', id, values); if (old.payment_id) patch('payments', old.payment_id, values); audit('expense.update', 'expense', old.id, { before: old, after: values }); }); return expenseList(item => String(item.id) === String(id))[0];
+  const old = requireRecord('expenses', id, 'هزینه پیدا نشد.');
+  const payment = old.payment_id ? db.payments.find(item => String(item.id) === String(old.payment_id)) : null;
+  if (payment?.voided_at) fail(409, 'تراکنش ابطال‌شده قابل ویرایش نیست.');
+  const source = payment || { ...old, type: 'expense' };
+  const values = localPaymentInput({ ...body, type: 'expense' }, source);
+  transaction(() => {
+    patch('expenses', id, { transaction_date: values.transaction_date, category: values.category, amount: values.amount, method: values.method, counterparty: values.counterparty, reference: values.reference, notes: values.notes });
+    if (payment) patch('payments', payment.id, values);
+    audit('expense.update', 'expense', old.id, { before: old, after: values });
+  });
+  return expenseList(item => String(item.id) === String(id))[0];
 }
 function voidExpense(id, reason) {
-  const old = requireRecord('expenses', id, 'هزینه پیدا نشد.'); transaction(() => { if (old.payment_id) { patch('payments', old.payment_id, { voided_at: new Date().toISOString(), void_reason: reason || 'ابطال هزینه' }); audit('expense.void', 'expense', old.id, { reason }); } }); return expenseList(item => String(item.id) === String(id))[0];
+  const old = requireRecord('expenses', id, 'هزینه پیدا نشد.');
+  const payment = old.payment_id ? db.payments.find(item => String(item.id) === String(old.payment_id)) : null;
+  if (payment?.voided_at) fail(409, 'تراکنش قبلاً ابطال شده است.');
+  transaction(() => { if (payment) { patch('payments', payment.id, { voided_at: new Date().toISOString(), void_reason: reason || 'ابطال هزینه' }); audit('expense.void', 'expense', old.id, { reason }); } });
+  return expenseList(item => String(item.id) === String(id))[0];
 }
 function adjustStock(body) {
   const product = db.products.find(item => String(item.id) === String(body.product_id) && item.active !== 0); if (!product) fail(404, 'محصول پیدا نشد.');
-  const operation = body.operation || 'add'; const quantity = toQuantity(body.quantity); const unit = body.unit || product.unit; const converted = convertQuantity(quantity, unit, product.unit);
+  const supplierId = localOptionalId(body.supplier_id, 'تأمین‌کننده');
+  if (supplierId && !db.suppliers.some(item => String(item.id) === String(supplierId))) fail(400, 'تأمین‌کننده انتخاب شده معتبر نیست.');
+  const operation = body.operation || 'add'; const quantity = nonNegativeQuantity(body.quantity); const unit = body.unit || product.unit;
+  if (!['add', 'remove', 'set'].includes(operation)) fail(400, 'عملیات موجودی معتبر نیست.');
+  if (operation !== 'set' && quantity <= 0) fail(400, 'مقدار اصلاح موجودی باید بزرگ‌تر از صفر باشد.');
+  const converted = convertQuantity(quantity, unit, product.unit);
   const delta = operation === 'set' ? converted - Number(product.stock) : operation === 'remove' ? -converted : converted; const date = normalizeDate(body.transaction_date || body.date); let paymentId = null; let movementId;
   transaction(() => {
     const balance = Number(product.stock) + delta; if (balance < 0 && !bool(settings().allow_negative_stock)) fail(409, 'موجودی پس از اصلاح منفی می‌شود.');
     patch('products', product.id, { stock: balance }); const movement = insert('stock_movements', { product_id: product.id, movement_type: body.reason || 'adjustment', quantity_delta: delta, unit: product.unit, balance_after: balance, notes: body.notes || '' }); movementId = movement.id;
-    if (body.unit_cost && body.supplier_id && delta !== 0) { const payment = insert('payments', { supplier_id: body.supplier_id, type: 'supplier', category: 'purchase', method: body.method || 'cash', amount: Math.round(Math.abs(delta) * toInteger(body.unit_cost)), transaction_date: date, counterparty: body.counterparty || '', notes: body.notes || '' }); paymentId = payment.id; }
+    if (body.unit_cost && supplierId && delta !== 0) { const payment = insert('payments', { supplier_id: supplierId, type: 'supplier', category: 'purchase', method: body.method || 'cash', amount: Math.round(Math.abs(delta) * toInteger(body.unit_cost)), transaction_date: date, counterparty: body.counterparty || '', notes: body.notes || '' }); paymentId = payment.id; }
     audit('stock.adjust', 'product', product.id, { movement_id: movementId, delta, balance, reason: body.reason });
   });
   return { product: requireRecord('products', product.id, 'محصول پیدا نشد.'), movement: stockMovementList(item => String(item.id) === String(movementId))[0], payment_id: paymentId };
 }
 
+function invoicesForLocalReport(kind, from, to, saleType = '') {
+  return db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === kind && invoice.invoice_date >= from && invoice.invoice_date <= to && (!saleType || invoice.sale_type === saleType));
+}
+function activeLocalExpenses(from, to) {
+  return db.expenses.filter(expense => expense.transaction_date >= from && expense.transaction_date <= to && (() => {
+    const payment = db.payments.find(item => String(item.id) === String(expense.payment_id));
+    return !payment || (!payment.voided_at && payment.type === 'expense');
+  })());
+}
+function localProfitForRange(from, to, expenses = 0, saleType = '') {
+  return calculateProfitMetrics(invoicesForLocalReport('sale', from, to, saleType), invoicesForLocalReport('return', from, to, saleType), expenses);
+}
 function reportSales(fromValue, toValue, saleType = '') {
   const from = normalizeDate(fromValue || '1300/01/01'); const to = normalizeDate(toValue || todayISO());
-  const invoices = db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'sale' && invoice.invoice_date >= from && invoice.invoice_date <= to && (!saleType || invoice.sale_type === saleType));
-  const returns = db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'return' && invoice.invoice_date >= from && invoice.invoice_date <= to).reduce((sum, invoice) => sum + Number(invoice.total), 0);
-  const ids = new Set(invoices.map(invoice => String(invoice.id))); const groups = new Map();
+  const invoices = invoicesForLocalReport('sale', from, to, saleType);
+  const returns = invoicesForLocalReport('return', from, to, saleType);
+  const metrics = calculateProfitMetrics(invoices, returns, 0);
+  const ids = new Set(invoices.map(invoice => String(invoice.id))); const returnIds = new Set(returns.map(invoice => String(invoice.id))); const groups = new Map();
   for (const item of db.invoice_items.filter(item => ids.has(String(item.invoice_id)))) {
     const group = groups.get(item.product_name) || { product_name: item.product_name, quantity: 0, amount: 0, invoice_ids: new Set() };
     group.quantity += Number(item.quantity); group.amount += Number(item.line_total); group.invoice_ids.add(String(item.invoice_id)); groups.set(item.product_name, group);
   }
   const items = [...groups.values()].map(group => ({ product_name: group.product_name, quantity: group.quantity, amount: group.amount, invoice_count: group.invoice_ids.size })).sort((a, b) => b.amount - a.amount);
-  const gross = invoices.reduce((sum, invoice) => sum + Number(invoice.total), 0);
-  return { from, to, sale_type: saleType, invoices: invoiceList(invoice => ids.has(String(invoice.id))), summary: { gross_sales: gross, wholesale: invoices.filter(invoice => invoice.sale_type === 'wholesale').reduce((sum, invoice) => sum + Number(invoice.total), 0), retail: invoices.filter(invoice => invoice.sale_type === 'retail').reduce((sum, invoice) => sum + Number(invoice.total), 0), returns, net_sales: gross - returns, invoice_count: invoices.length }, items };
+  const sumType = type => invoices.filter(invoice => invoice.sale_type === type).reduce((sum, invoice) => sum + Number(invoice.total), 0);
+  return { from, to, sale_type: saleType, invoices: invoiceList(invoice => ids.has(String(invoice.id))), returns: invoiceList(invoice => returnIds.has(String(invoice.id))), summary: {
+    gross_sales: metrics.sales_revenue, wholesale: sumType('wholesale'), retail: sumType('retail'),
+    returns: metrics.returns_value, net_sales: metrics.net_sales, invoice_count: invoices.length,
+    cost_of_goods_sold: metrics.cost_of_goods_sold, gross_profit_before_returns: metrics.gross_profit_before_returns,
+    gross_profit: metrics.gross_profit, returns_cost: metrics.returns_cost
+  }, items };
 }
 function reportFinancial(fromValue, toValue) {
   const from = normalizeDate(fromValue || '1300/01/01'); const to = normalizeDate(toValue || todayISO()); const inRange = value => value >= from && value <= to;
   const sum = (items, field = 'amount') => items.reduce((total, item) => total + Number(item[field] || 0), 0);
   const receipts = sum(db.payments.filter(payment => payment.type === 'receipt' && !payment.voided_at && inRange(payment.transaction_date)));
   const supplier = sum(db.payments.filter(payment => payment.type === 'supplier' && !payment.voided_at && inRange(payment.transaction_date)));
-  const expenses = sum(db.expenses.filter(expense => inRange(expense.transaction_date) && !db.payments.find(payment => String(payment.id) === String(expense.payment_id))?.voided_at));
+  const expenseRows = activeLocalExpenses(from, to); const expenses = sum(expenseRows);
   const refunds = sum(db.payments.filter(payment => payment.type === 'refund' && !payment.voided_at && inRange(payment.transaction_date)));
-  const profit = sum(db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'sale' && inRange(invoice.invoice_date)), 'total') - sum(db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'sale' && inRange(invoice.invoice_date)), 'cost_total');
+  const metrics = localProfitForRange(from, to, expenses);
   const debt = db.customers.map(customerSummary).filter(customer => customer.balance > 0).reduce((sumValue, customer) => sumValue + customer.balance, 0);
   const categoryMap = {};
-  for (const expense of db.expenses) categoryMap[expense.category] = (categoryMap[expense.category] || 0) + Number(expense.amount);
+  for (const expense of expenseRows) categoryMap[expense.category] = (categoryMap[expense.category] || 0) + Number(expense.amount || 0);
   const categories = Object.entries(categoryMap).map(([category, amount]) => ({ category, amount }));
-  return { from, to, receipts, supplier_payments: supplier, expenses, refunds, gross_profit: profit, customer_debt: debt, categories };
+  return { from, to, receipts, supplier_payments: supplier, expenses, refunds, ...metrics, customer_debt: debt, categories };
 }
 function reportProducts() {
   const products = db.products.filter(product => product.active !== 0).map(product => {
     const items = db.invoice_items.filter(item => String(item.product_id) === String(product.id) && db.invoices.find(invoice => String(invoice.id) === String(item.invoice_id) && invoice.status === 'issued' && invoice.kind === 'sale'));
     return { ...productView(product), sold_quantity: items.reduce((sum, item) => sum + Number(item.quantity), 0), sales_amount: items.reduce((sum, item) => sum + Number(item.line_total), 0) };
   }).sort((a, b) => b.sales_amount - a.sales_amount);
-  return { products, summary: { stock_value: products.reduce((sum, product) => sum + Number(product.stock) * Number(product.purchase_price), 0), low_stock: products.filter(product => product.min_stock > 0 && product.stock <= product.min_stock).length } };
+  return { products, summary: { stock_value: products.reduce((sum, product) => sum + Number(product.stock) * Number(product.purchase_price), 0), low_stock: products.filter(isLowStock).length } };
 }
 function backup() {
   load(); const tables = {}; const iso = todayISO(); const label = jalaliDateLabel(iso);
@@ -468,9 +587,26 @@ async function route(method, parts, query, body) {
   }
   if (first === 'meta') return { today: todayISO(), today_jalali: todayJalali(), settings: cleanSettings(), server_time: new Date().toISOString(), local_mode: true };
   if (first === 'dashboard') {
-    const today = todayISO(); const month = jalaliMonthRange(); const sales = db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'sale');
+    const today = todayISO(); const month = jalaliMonthRange();
+    const sales = db.invoices.filter(invoice => invoice.status === 'issued' && invoice.kind === 'sale');
     const customers = db.customers.map(customerSummary); const recentInvoices = invoiceList(invoice => invoice.status !== 'void').slice(0, 5);
-    return { today, month, sales_today: sales.filter(invoice => invoice.invoice_date === today).reduce((sum, invoice) => sum + Number(invoice.total), 0), sales_month: sales.filter(invoice => invoice.invoice_date >= month.from && invoice.invoice_date <= month.to).reduce((sum, invoice) => sum + Number(invoice.total), 0), received_today: db.payments.filter(payment => payment.type === 'receipt' && !payment.voided_at && payment.transaction_date === today).reduce((sum, payment) => sum + Number(payment.amount), 0), customer_debt: customers.filter(customer => customer.balance > 0).reduce((sum, customer) => sum + customer.balance, 0), expenses_month: db.expenses.filter(expense => expense.transaction_date >= month.from && expense.transaction_date <= month.to && !db.payments.find(payment => String(payment.id) === String(expense.payment_id))?.voided_at).reduce((sum, expense) => sum + Number(expense.amount), 0), gross_profit_month: sales.filter(invoice => invoice.invoice_date >= month.from && invoice.invoice_date <= month.to).reduce((sum, invoice) => sum + Number(invoice.total) - Number(invoice.cost_total), 0), invoices_today: sales.filter(invoice => invoice.invoice_date === today).length, customers_count: customers.length, recent_invoices: recentInvoices, recent_transactions: paymentList().slice(0, 6), debtors: customers.filter(customer => customer.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 5), low_stock: db.products.filter(product => product.active !== 0 && product.min_stock > 0 && product.stock <= product.min_stock).map(productView).slice(0, 5) };
+    const monthExpenses = activeLocalExpenses(month.from, month.to);
+    const expensesMonth = monthExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+    const monthProfit = localProfitForRange(month.from, month.to, expensesMonth);
+    return {
+      today, month,
+      sales_today: sales.filter(invoice => invoice.invoice_date === today).reduce((sum, invoice) => sum + Number(invoice.total), 0),
+      sales_month: sales.filter(invoice => invoice.invoice_date >= month.from && invoice.invoice_date <= month.to).reduce((sum, invoice) => sum + Number(invoice.total), 0),
+      received_today: db.payments.filter(payment => payment.type === 'receipt' && !payment.voided_at && payment.transaction_date === today).reduce((sum, payment) => sum + Number(payment.amount), 0),
+      customer_debt: customers.filter(customer => customer.balance > 0).reduce((sum, customer) => sum + customer.balance, 0),
+      expenses_month: expensesMonth, gross_profit_month: monthProfit.gross_profit,
+      gross_profit_before_returns_month: monthProfit.gross_profit_before_returns, net_profit_month: monthProfit.net_profit,
+      returns_month: monthProfit.returns_value, net_sales_month: monthProfit.net_sales, cost_of_goods_sold_month: monthProfit.cost_of_goods_sold,
+      invoices_today: sales.filter(invoice => invoice.invoice_date === today).length, customers_count: customers.length,
+      recent_invoices: recentInvoices, recent_transactions: paymentList().slice(0, 6),
+      debtors: customers.filter(customer => customer.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 5),
+      low_stock: db.products.filter(product => product.active !== 0 && isLowStock(product)).map(productView).slice(0, 5)
+    };
   }
   if (first === 'categories') {
     if (method === 'GET') return db.categories.map(category => ({ ...category, product_count: db.products.filter(product => String(product.category_id) === String(category.id)).length })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -482,7 +618,7 @@ async function route(method, parts, query, body) {
     if (method === 'DELETE') { transaction(() => { db.categories = db.categories.filter(item => String(item.id) !== String(second)); audit('category.delete', 'category', second, {}); }); return { ok: true }; }
   }
   if (first === 'products' && !second) {
-    if (method === 'GET') { const q = String(query.get('q') || '').toLowerCase(); const category = query.get('category'); const low = query.get('low') === '1'; return db.products.filter(product => product.active !== 0 && (!q || [product.name, product.code, product.description].some(value => String(value || '').toLowerCase().includes(q))) && (!category || String(product.category_id) === String(category)) && (!low || (product.min_stock > 0 && product.stock <= product.min_stock))).map(productView).sort((a, b) => String(a.name).localeCompare(String(b.name))); }
+    if (method === 'GET') { const q = String(query.get('q') || '').toLowerCase(); const category = query.get('category'); const low = query.get('low') === '1'; return db.products.filter(product => product.active !== 0 && (!q || [product.name, product.code, product.description].some(value => String(value || '').toLowerCase().includes(q))) && (!category || String(product.category_id) === String(category)) && (!low || isLowStock(product))).map(productView).sort((a, b) => String(a.name).localeCompare(String(b.name))); }
     if (method === 'POST') return createProduct(body);
   }
   if (first === 'products' && third === 'history') return db.product_price_history.filter(item => String(item.product_id) === String(second)).sort((a, b) => b.id - a.id);
@@ -542,11 +678,34 @@ function csvCell(value) { const text = String(value ?? ''); return /[",\n]/.test
 function csvBlob(headers, rows) { return new Blob(['\uFEFF' + [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' }); }
 function reportRows(type, from, to) {
   if (type === 'sales') {
-    const report = reportSales(from, to); const rows = report.invoices.map(invoice => [invoice.invoice_number, persianDate(invoice.invoice_date), invoice.customer_name, invoice.sale_type === 'wholesale' ? 'عمده' : 'خرده', invoice.subtotal, invoice.discount, invoice.shipping, invoice.total, invoice.total - invoice.cost_total]);
-    return { headers: ['شماره فاکتور', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'سود ناخالص'], rows, pdfRows: [{ label: 'تعداد فاکتور', value: report.summary.invoice_count }, ...rows.slice(0, 18).map(row => ({ label: row[0], value: row[7] }))] };
+    const report = reportSales(from, to);
+    const documents = [...report.invoices, ...report.returns].sort((a, b) => String(a.invoice_date).localeCompare(String(b.invoice_date)) || a.id - b.id);
+    const rows = documents.map(invoice => {
+      const profit = Number(invoice.total || 0) - Number(invoice.cost_total || 0);
+      return [invoice.invoice_number, persianDate(invoice.invoice_date), invoice.customer_name, invoice.sale_type === 'wholesale' ? 'عمده' : 'خرده', invoice.kind === 'return' ? 'برگشت از فروش' : 'فروش', invoice.subtotal, invoice.discount, invoice.shipping, invoice.total, invoice.cost_total, invoice.kind === 'return' ? -profit : profit];
+    });
+    const headers = ['شماره سند', 'تاریخ شمسی', 'مشتری', 'نوع فروش', 'نوع سند', 'جمع', 'تخفیف', 'حمل', 'مبلغ نهایی', 'بهای تمام‌شده', 'اثر سود ناخالص'];
+    const summary = [
+      ['تعداد فاکتور', report.summary.invoice_count], ['فروش ناخالص', report.summary.gross_sales],
+      ['برگشت از فروش', report.summary.returns], ['فروش خالص', report.summary.net_sales],
+      ['سود ناخالص پس از برگشت‌ها', report.summary.gross_profit]
+    ].map(([label, value]) => ({ label, value }));
+    return { headers, rows, pdfRows: [...summary, ...rows.slice(0, 12).map(row => ({ label: row[0], value: row[8] }))] };
   }
   if (type === 'financial') {
-    const report = reportFinancial(from, to); const rows = [['مجموع دریافت‌ها', report.receipts], ['پرداخت به تأمین‌کنندگان', report.supplier_payments], ['هزینه‌های جاری', report.expenses], ['سود ناخالص', report.gross_profit]];
+    const report = reportFinancial(from, to);
+    const rows = [
+      ['مجموع دریافت‌ها', report.receipts],
+      ['پرداخت به تأمین‌کنندگان', report.supplier_payments],
+      ['هزینه‌های جاری', report.expenses],
+      ['فروش خالص', report.net_sales],
+      ['بهای تمام‌شده کالا', report.cost_of_goods_sold],
+      ['سود ناخالص قبل از برگشت‌ها', report.gross_profit_before_returns],
+      ['برگشت از فروش', report.returns_value],
+      ['سود ناخالص پس از برگشت‌ها', report.gross_profit],
+      ['سود خالص پس از هزینه‌ها', report.net_profit],
+      ...report.categories.map(category => [`هزینه ${category.category}`, category.amount])
+    ];
     return { headers: ['شرح', `مبلغ ${currencyLabel()}`], rows, pdfRows: rows.map(([label, value]) => ({ label, value: `${value.toLocaleString('en-US')} ${currencyLabel()}` })) };
   }
   const report = reportProducts(); const rows = report.products.map(product => [product.name, product.code, product.unit, product.stock, product.min_stock, product.purchase_price, product.wholesale_price, product.retail_price, product.stock * product.purchase_price, product.sales_amount]);

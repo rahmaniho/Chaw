@@ -9,12 +9,12 @@ export function toInteger(value, fallback = 0) {
   if (value === null || value === undefined || value === '') return fallback;
   const cleaned = latinDigits(value).replace(/[,\s]/g, '').replace(/تومان|ريال|ریال/g, '');
   const number = Number(cleaned);
-  if (!Number.isFinite(number)) throw new Error('مبلغ یا عدد وارد شده معتبر نیست.');
+  if (!Number.isFinite(number)) { const error = new Error('مبلغ یا عدد وارد شده معتبر نیست.'); error.status = 400; throw error; }
   return Math.round(number);
 }
 export function toQuantity(value) {
   const number = Number(latinDigits(value).replace(/[,\s]/g, ''));
-  if (!Number.isFinite(number)) throw new Error('مقدار وارد شده معتبر نیست.');
+  if (!Number.isFinite(number)) { const error = new Error('مقدار وارد شده معتبر نیست.'); error.status = 400; throw error; }
   return number;
 }
 export function ensureJalaali() {
@@ -94,10 +94,11 @@ export function jalaliMonthRange() {
   return { from: iso(start), to: last };
 }
 export function convertQuantity(quantity, from, to) {
-  if (from === to) return Number(quantity);
+  const number = toQuantity(quantity);
+  if (from === to) return number;
   const mass = { kg: 1000, g: 1 };
-  if (mass[from] && mass[to]) return Number(quantity) * mass[from] / mass[to];
-  throw new Error(`تبدیل واحد ${from} به ${to} پشتیبانی نمی‌شود.`);
+  if (mass[from] && mass[to]) return number * mass[from] / mass[to];
+  const error = new Error(`تبدیل واحد ${from} به ${to} پشتیبانی نمی‌شود.`); error.status = 400; throw error;
 }
 export function priceForUnit(product, unit, saleType = 'retail') {
   const basePrice = saleType === 'wholesale' ? product.wholesale_price : product.retail_price;
